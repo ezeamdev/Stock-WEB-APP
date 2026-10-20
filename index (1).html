@@ -688,10 +688,13 @@ input[type="text"]:focus,input[type="number"]:focus,select:focus{border-color:va
     <input type="text" id="search-input" placeholder="Buscar por código o nombre..." oninput="renderInventarioTable()">
     <select id="filter-estado" onchange="renderInventarioTable()">
       <option value="">Todos los estados</option>
-      <option value="ok">En stock</option>
+      <option value="ok">Con stock</option>
       <option value="low">Stock bajo</option>
       <option value="out">Sin stock</option>
-      <option value="missing">Sin movimiento</option>
+    </select>
+    <select id="filter-ultimos" onchange="renderInventarioTable()" title="Filtrar art&iacute;culos incluidos en la &uacute;ltima carga">
+      <option value="">Todas las cargas</option>
+      <option value="last">&Uacute;ltimos movimientos</option>
     </select>
     <button onclick="exportInventarioCompleto()" title="Exportar inventario completo a Excel"><i class="ti ti-table-export"></i> Exportar completo</button>
     <button onclick="exportStockAlertas()" title="Exportar solo artículos con stock bajo o sin stock" style="color:var(--red-text);border-color:#6A1010;background:var(--red-bg)"><i class="ti ti-alert-triangle"></i> Exportar alertas</button>
@@ -1813,18 +1816,46 @@ function switchView(v) {
 
 // ─── HELPERS ─────────────────────────────────────────────────────────────────
 function getEstado(item) {
-  if(item.sinMovimiento) return 'missing';
   const d=item.stockInicial-item.vendido;
   if(d<=0) return 'out';
   if(d<=item.umbral) return 'low';
   return 'ok';
 }
 function badge(e) {
-  if(e==='ok') return '<span class="badge badge-ok">En stock</span>';
+  if(e==='ok') return '<span class="badge badge-ok">Con stock</span>';
   if(e==='low') return '<span class="badge badge-low">Stock bajo</span>';
   if(e==='out') return '<span class="badge badge-out">Sin stock</span>';
   if(e==='missing') return '<span class="badge badge-missing">Sin movimiento</span>';
   return '';
+}
+
+// La ultima carga de ventas es independiente del estado de stock.
+// `sinMovimiento` se conserva unicamente como fallback para inventarios
+// antiguos que todavia no tienen `ultimaImportacionId`.
+function ultimaImportacionId() {
+  const ultima = state.importLog[state.importLog.length - 1];
+  if (ultima?.batchId) return ultima.batchId;
+  // Si hay historial pero es de una versiÃ³n anterior, usar el campo legacy
+  // `sinMovimiento` en lugar de inferir la carga desde ventas parciales.
+  if (state.importLog.length) return '';
+  const ventas = [...(state.ventasAll || []), ...(state.ventas || [])];
+  return ventas.reduce((max, v) => {
+    const id = v._batchId || '';
+    return id > max ? id : max;
+  }, '');
+}
+
+function articuloEnUltimaImportacion(item) {
+  const batchId = ultimaImportacionId();
+  if (!batchId) return !item.sinMovimiento;
+  if (item.ultimaImportacionId === batchId) return true;
+  // Compatibilidad con datos previos a la marca por articulo.
+  return [...(state.ventasAll || []), ...(state.ventas || [])]
+    .some(v => v.codigo === item.codigo && v._batchId === batchId);
+}
+
+function articuloSinMovimientoEnUltimaImportacion(item) {
+  return !articuloEnUltimaImportacion(item);
 }
 
 // Simple fuzzy similarity (Dice bigrams)
@@ -2072,7 +2103,7 @@ function renderDashboard() {
   }, 0);
   document.getElementById('m-ventas').textContent = ventasNetasCant;
   const low=items.filter(i=>{const e=getEstado(i);return e==='low'||e==='out';});
-  const missing=items.filter(i=>i.sinMovimiento);
+  const missing=items.filter(articuloSinMovimientoEnUltimaImportacion);
   document.getElementById('m-low').textContent=low.length;
   document.getElementById('m-missing').textContent=missing.length;
   const last=state.importLog[state.importLog.length-1];
@@ -2118,14 +2149,13 @@ function renderDashboard() {
   if(!items.length){statusEl.innerHTML='<div class="empty" style="padding:1.5rem"><i class="ti ti-packages"></i>Sin datos</div>';}
   else{
     // Calcular estados todos a la vez en lugar de filtrar 4 veces
-    const counts={ok:0,low:0,out:0,missing:0};
+    const counts={ok:0,low:0,out:0};
     items.forEach(i=>counts[getEstado(i)]++);
-    const {ok,low:lw,out,missing:mis}=counts,total=items.length;
+    const {ok,low:lw,out}=counts,total=items.length;
     statusEl.innerHTML=[
-      {label:'En stock',val:ok,color:'var(--green)',pct:Math.round(ok/total*100)},
+      {label:'Con stock',val:ok,color:'var(--green)',pct:Math.round(ok/total*100)},
       {label:'Stock bajo',val:lw,color:'var(--amber)',pct:Math.round(lw/total*100)},
-      {label:'Sin stock',val:out,color:'var(--red)',pct:Math.round(out/total*100)},
-      {label:'Sin movimiento',val:mis,color:'var(--purple)',pct:Math.round(mis/total*100)}
+      {label:'Sin stock',val:out,color:'var(--red)',pct:Math.round(out/total*100)}
     ].map(r=>`<div class="prog-row"><span>${r.label}</span><span style="font-weight:500">${r.val} <span style="font-weight:400;color:#6b6b67">(${r.pct}%)</span></span></div><div class="prog-track"><div class="prog-fill" style="width:${r.pct}%;background:${r.color}"></div></div>`).join('');
   }
 
@@ -2311,15 +2341,17 @@ function restaurarArticulo(cod){
 function renderInventarioTable() {
   const q=(document.getElementById('search-input')?.value||'').toLowerCase();
   const f=document.getElementById('filter-estado')?.value||'';
+  const fUltimos=document.getElementById('filter-ultimos')?.value||'';
   let items=inventarioActivo();
   if(q) items=items.filter(i=>i.codigo.toLowerCase().includes(q)||i.nombre.toLowerCase().includes(q));
   if(f) items=items.filter(i=>getEstado(i)===f);
+  if(fUltimos==='last') items=items.filter(articuloEnUltimaImportacion);
   const tbody=document.getElementById('inventario-tbody');
   if(!items.length){tbody.innerHTML=`<tr><td colspan="9"><div class="empty"><i class="ti ti-database-off"></i>${!Object.keys(state.inventario).length?'Cargá la base de datos primero':'Sin resultados'}</div></td></tr>`;return;}
   tbody.innerHTML=items.map(i=>{
     const disp=i.stockInicial-i.vendido,est=getEstado(i);
     const ultMov=ultimoMovimiento(i.codigo);
-    return `<tr class="${est==='missing'?'row-missing':''}">
+    return `<tr>
       <td style="font-family:var(--mono);font-size:12px">${esc(i.codigo)}</td>
       <td>${esc(i.nombre)}</td>
       <td>${i.proveedor?`<span class="prov-tag">${esc(i.proveedor)}</span>`:'<span style="color:var(--text-hint);font-size:12px">—</span>'}</td>
@@ -2719,6 +2751,7 @@ async function confirmImport(){
   await autoSnapshot('Antes de importar: ' + (pendingSalesData?.filename || 'ventas'));
 
   const {rows,headers,filename,_codeMap={}}=pendingSalesData;
+  const _importBatchId = 'ventas_' + Date.now();
   const g=id=>document.getElementById(id)?.value;
   const cCod=g('col_codigo'),cNom=g('col_nombre'),cVal=g('col_valor'),cCant=g('col_cant');
   const iCod=headers.indexOf(cCod),iNom=headers.indexOf(cNom),iVal=cVal!=='(ignorar)'?headers.indexOf(cVal):-1,iCant=cCant!=='(ignorar)'?headers.indexOf(cCant):-1;
@@ -2750,7 +2783,6 @@ async function confirmImport(){
   pendingUnknown.forEach((u,idx)=>{if(unknownResolutions[idx]?.action==='skip') skipCodes.add(u.cod);});
 
   let filas=0,actualizados=0;
-  const _importBatchId = 'ventas_' + Date.now();
   rows.forEach(row=>{
     const rawCod=String(row[iCod]??'').trim(),nom=String(row[iNom]??'').trim();
     if(!rawCod||!nom)return;
@@ -2758,6 +2790,7 @@ async function confirmImport(){
     const cod=_codeMap[rawCod]||rawCod;
     if(!state.inventario[cod])return; // still unknown after resolution? skip
     filas++;
+    state.inventario[cod].ultimaImportacionId = _importBatchId;
     const cant=iCant>=0?(parseFloat(row[iCant])||1):1;
     const valor=iVal>=0?(parseFloat(row[iVal])||0):0;
     const rawTipo=iTipo>=0?String(row[iTipo]||'').trim().toUpperCase():'FAC';
@@ -2796,7 +2829,7 @@ async function confirmImport(){
 
   const fecha=new Date().toLocaleDateString('es-AR');
   const tipo=pendingMissing.length>0?'warn':'success';
-  state.importLog.push({fecha,archivo:filename,msg:`${filas} ventas importadas — ${pendingUnknown.filter((_,i)=>unknownResolutions[i]?.action==='add').length} art. nuevos${pendingMissing.length>0?', '+pendingMissing.length+' sin movimiento':''}`,tipo,filas});
+  state.importLog.push({batchId:_importBatchId,fecha,archivo:filename,msg:`${filas} ventas importadas — ${pendingUnknown.filter((_,i)=>unknownResolutions[i]?.action==='add').length} art. nuevos${pendingMissing.length>0?', '+pendingMissing.length+' sin movimiento':''}`,tipo,filas});
 
   // Guardar las ventas de este lote en su propia colección (evita límite 1MB)
   const ventasNuevas = state.ventas.slice(-filas); // solo las recién agregadas
@@ -2923,7 +2956,7 @@ document.getElementById('edit-modal-backdrop').addEventListener('click',function
 
 // ─── EXPORT INVENTARIO ────────────────────────────────────────────────────────
 function estadoLabel(est){
-  return {ok:'En stock',low:'Stock bajo',out:'Sin stock',missing:'Sin movimiento'}[est]||est;
+  return {ok:'Con stock',low:'Stock bajo',out:'Sin stock'}[est]||est;
 }
 
 function exportInventarioCompleto(){
