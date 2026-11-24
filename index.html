@@ -1,0 +1,766 @@
+
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Gestión de Stock — TodoPuros</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500&family=DM+Mono:wght@400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@2.44.0/tabler-icons.min.css">
+<link rel="stylesheet" href="assets/css/app.css">
+</head>
+<body>
+
+<!-- AUTH SCREEN -->
+<div id="auth-screen">
+  <div class="auth-card">
+    <div class="auth-logo">TodoPuros<sup style="font-size:10px">®</sup></div>
+    <div class="auth-sub">Gestión de Stock</div>
+    <div class="auth-desc">El acceso está restringido al equipo de TodoPuros.<br>Ingresá con tu cuenta de Google autorizada.</div>
+    <button id="login-btn" class="primary" onclick="signInWithGoogle()">
+      <i class="ti ti-brand-google"></i> Ingresar con Google
+    </button>
+  </div>
+</div>
+
+<!-- APP -->
+<div id="app-content">
+<div class="app-shell">
+
+<!-- HEADER -->
+<div class="app-header">
+  <div>
+    <div class="brand-row">
+      <span class="app-title">Gestión de Stock</span>
+      <span class="brand-name">TodoPuros<span class="brand-reg">®</span></span>
+    </div>
+    <div class="app-sub">Control de inventario por ventas semanales</div>
+  </div>
+  <div class="header-actions">
+    <button id="sandbox-toggle" onclick="toggleSandboxUI()" title="Cambiar entre Producción y Sandbox"
+      style="font-size:11px;padding:5px 10px;border-radius:99px"></button>
+    <span id="sync-status" class="sync-status sync-loading">Cargando…</span>
+    <div class="user-chip">
+      <img id="user-avatar" class="user-avatar" src="" style="display:none" alt="">
+      <span id="user-name" style="font-size:13px"></span>
+      <span class="user-signout" onclick="signOutUser()">salir</span>
+    </div>
+    <button onclick="showAddArticle()"><i class="ti ti-plus"></i> Nuevo artículo</button>
+  </div>
+</div>
+<div id="sandbox-banner" style="display:none;background:#3a2a00;border:1px solid var(--orange);color:var(--orange);
+  text-align:center;padding:6px;font-size:12px;font-weight:600;border-radius:var(--radius);margin-bottom:12px;
+  letter-spacing:.03em">
+  ⚠ MODO SANDBOX ACTIVO — Los datos NO afectan producción
+</div>
+
+<!-- NAV -->
+<nav class="nav">
+  <button class="nav-btn active" onclick="switchView('dashboard')"><i class="ti ti-chart-bar"></i><span>Dashboard</span></button>
+  <button class="nav-btn" onclick="switchView('basedatos')"><i class="ti ti-database"></i><span>Base de datos</span></button>
+  <button class="nav-btn" onclick="switchView('inventario')"><i class="ti ti-packages"></i><span>Inventario</span></button>
+  <button class="nav-btn" onclick="switchView('importar')"><i class="ti ti-upload"></i><span>Importar</span></button>
+  <button class="nav-btn" onclick="switchView('compras')"><i class="ti ti-shopping-cart"></i><span>Compras</span></button>
+  <button class="nav-btn" onclick="switchView('historial')"><i class="ti ti-history"></i><span>Historial</span></button>
+  <button class="nav-btn" onclick="switchView('snapshots')"><i class="ti ti-device-floppy"></i><span>Versiones</span></button>
+  <button class="nav-btn" onclick="switchView('ajustes')"><i class="ti ti-scale"></i><span>Ajustes</span></button>
+  <button class="nav-btn" onclick="switchView('kardex')"><i class="ti ti-list-details"></i><span>Kardex</span></button>
+  <button class="nav-btn" onclick="switchView('diagnostico')"><i class="ti ti-stethoscope"></i><span>Diagnóstico</span></button>
+</nav>
+
+<!-- DASHBOARD -->
+<div id="view-dashboard" class="view active">
+
+  <!-- Selector de período de análisis -->
+  <div style="display:flex;align-items:center;gap:8px;margin-bottom:1rem;flex-wrap:wrap">
+    <span style="font-size:12px;color:var(--text-secondary)">Período de análisis:</span>
+    <div class="dash-tabs" style="margin-bottom:0">
+      <div class="dash-tab active" id="filtro-30d" onclick="cambiarFiltroVentas('30d',this)">Últimos 30 días</div>
+      <div class="dash-tab" id="filtro-90d" onclick="cambiarFiltroVentas('90d',this)">Últimos 90 días</div>
+      <div class="dash-tab" id="filtro-custom" onclick="mostrarFiltroCustom(this)">Personalizado</div>
+    </div>
+    <div id="filtro-custom-inputs" style="display:none;align-items:center;gap:6px;font-size:12px">
+      <input type="text" id="filtro-desde" placeholder="dd/mm/aaaa" style="width:100px;font-size:12px;padding:4px 8px">
+      <span style="color:var(--text-secondary)">hasta</span>
+      <input type="text" id="filtro-hasta" placeholder="dd/mm/aaaa" style="width:100px;font-size:12px;padding:4px 8px">
+      <button onclick="aplicarFiltroCustom()" style="padding:4px 10px;font-size:12px"><i class="ti ti-check"></i></button>
+    </div>
+    <span id="ventas-en-memoria" style="font-size:11px;color:var(--text-hint);margin-left:4px"></span>
+  </div>
+
+  <div class="metric-grid">
+    <div class="metric"><div class="metric-label">Artículos en BD</div><div class="metric-value blue" id="m-total">0</div></div>
+    <div class="metric"><div class="metric-label">Ventas netas (FAC-NCV)</div><div class="metric-value" id="m-ventas">0</div></div>
+    <div class="metric"><div class="metric-label">Stock bajo / sin stock</div><div class="metric-value red" id="m-low">0</div></div>
+    <div class="metric"><div class="metric-label">Sin movimiento</div><div class="metric-value amber" id="m-missing">0</div></div>
+    <div class="metric"><div class="metric-label">Última importación</div><div class="metric-value sm" id="m-fecha">—</div></div>
+    <div class="metric"><div class="metric-label">Compras este mes</div><div class="metric-value" id="m-compras" style="color:var(--teal-text)">0</div></div>
+  </div>
+  <div id="alert-low" class="alert alert-amber"><i class="ti ti-alert-triangle"></i><span id="alert-low-text"></span></div>
+  <div id="alert-missing" class="alert alert-blue"><i class="ti ti-info-circle"></i><span id="alert-missing-text"></span></div>
+  <div class="two-col">
+    <div class="card">
+      <div class="card-title" id="top-chart-title">Top artículos vendidos</div>
+      <div id="top-chart"><div class="empty"><i class="ti ti-chart-bar-off"></i>Importá ventas para ver datos</div></div>
+    </div>
+    <div class="card">
+      <div class="card-title">Estado del inventario</div>
+      <div id="stock-status"><div class="empty" style="padding:1.5rem"><i class="ti ti-packages"></i>Sin datos aún</div></div>
+    </div>
+  </div>
+
+  <!-- Movimientos por proveedor / cliente -->
+  <div class="card">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1rem">
+      <div class="card-title" id="mov-title" style="margin-bottom:0">Top movimientos</div>
+      <div class="dash-tabs">
+        <div class="dash-tab active" onclick="switchMovTab('proveedor',this)">Por proveedor</div>
+        <div class="dash-tab" onclick="switchMovTab('cliente',this)">Por cliente</div>
+      </div>
+    </div>
+    <div id="mov-proveedor"><div class="empty" style="padding:1rem"><i class="ti ti-building-store"></i>Agregá proveedores a los artículos para ver este gráfico</div></div>
+    <div id="mov-cliente" style="display:none"><div class="empty" style="padding:1rem"><i class="ti ti-users"></i>Importá ventas para ver datos por cliente</div></div>
+  </div>
+
+  <!-- Stock crítico por proveedor -->
+  <div class="card">
+    <div class="card-title">Stock crítico por proveedor</div>
+    <div id="critical-proveedor"><div class="empty" style="padding:1rem"><i class="ti ti-mood-happy"></i>Sin alertas por proveedor</div></div>
+  </div>
+
+  <!-- Stock crítico alta rotación -->
+  <div class="card">
+    <div class="card-title">Stock crítico — artículos de alta rotación <span style="font-size:11px;color:var(--text-hint);font-weight:400">(top 20% más vendidos del mes)</span></div>
+    <div id="critical-hot"><div class="empty" style="padding:1rem"><i class="ti ti-flame-off"></i>Sin datos de rotación aún</div></div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">Artículos con alerta de stock</div>
+    <div id="low-stock-table"><div class="empty" style="padding:1.5rem"><i class="ti ti-mood-happy"></i>Todo en orden</div></div>
+  </div>
+  <div class="card" id="missing-dash-card" style="display:none">
+    <div class="card-title" style="color:var(--amber-text)">Sin movimiento en última importación</div>
+    <div id="missing-dash-list"></div>
+  </div>
+</div>
+
+<!-- BASE DE DATOS -->
+<div id="view-basedatos" class="view">
+  <div class="card">
+    <div class="card-title">Base de datos de artículos</div>
+    <p style="font-size:13px;color:var(--text-secondary);margin-bottom:1rem">
+      Acá cargás el catálogo completo: código, nombre y stock inicial de cada artículo.
+      Esta base se usa para validar las ventas al importar el Excel semanal.
+    </p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button onclick="showImportBD()"><i class="ti ti-file-import"></i> Importar desde Excel</button>
+      <button onclick="showAddArticle()"><i class="ti ti-plus"></i> Agregar artículo</button>
+      <button onclick="exportBD()" style="margin-left:auto"><i class="ti ti-download"></i> Exportar BD</button>
+    </div>
+  </div>
+
+  <!-- Import BD section -->
+  <div id="bd-import-section" style="display:none">
+    <div class="card" style="border-color:var(--orange);background:var(--blue-bg)">
+      <div class="card-title" style="color:var(--blue-text)">Importar base de datos desde Excel</div>
+      <p style="font-size:13px;color:var(--blue-text);margin-bottom:1rem">El archivo debe tener columnas de código, nombre y cantidad/stock inicial.</p>
+      <label for="bd-file">
+        <div class="upload-zone">
+          <i class="ti ti-table-import"></i>
+          <p><strong>Seleccioná el archivo de base de datos</strong></p>
+          <p style="font-size:12px;margin-top:4px">.xlsx, .xls o .csv</p>
+        </div>
+      </label>
+      <input type="file" id="bd-file" accept=".xlsx,.xls,.csv" onchange="handleBDFile(event)">
+      <div id="bd-preview" style="display:none;margin-top:1rem">
+        <div style="font-size:12px;font-weight:500;color:var(--text-secondary);text-transform:uppercase;letter-spacing:0.04em;margin-bottom:8px">Vista previa</div>
+        <div class="table-wrap"><table id="bd-preview-table"></table></div>
+        <div class="mapper-grid" id="bd-mapper" style="margin-top:1rem"></div>
+        <div style="display:flex;gap:8px;margin-top:1rem">
+          <button class="primary" onclick="confirmBDImport()"><i class="ti ti-check"></i> Confirmar carga</button>
+          <button onclick="cancelBDImport()"><i class="ti ti-x"></i> Cancelar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="search-row">
+    <input type="text" id="bd-search" placeholder="Buscar artículo..." oninput="bdPage=0;renderBDTable()">
+  </div>
+  <div class="card table-wrap">
+    <table>
+      <thead><tr>
+        <th>Código</th><th>Nombre</th><th>Proveedor</th><th>Código proveedor</th>
+        <th style="text-align:right">Stock inicial</th>
+        <th style="text-align:right">Vendido</th>
+        <th style="text-align:right">Disponible</th>
+        <th style="text-align:right">Umbral mín.</th>
+        <th style="text-align:center">🔥</th>
+        <th>Último movimiento</th>
+        <th style="text-align:center">Acciones</th>
+      </tr></thead>
+      <tbody id="bd-tbody"><tr><td colspan="11"><div class="empty"><i class="ti ti-database-off"></i>La base de datos está vacía. Importá un Excel o agregá artículos manualmente.</div></td></tr></tbody>
+    </table>
+  </div>
+  <div id="bd-pagination" style="display:flex;gap:8px;justify-content:center;align-items:center;margin:0 0 1rem"></div>
+</div>
+
+<!-- INVENTARIO -->
+<div id="view-inventario" class="view">
+  <div class="search-row">
+    <input type="text" id="search-input" placeholder="Buscar por código o nombre..." oninput="inventarioPage=0;renderInventarioTable()">
+    <select id="filter-estado" onchange="inventarioPage=0;renderInventarioTable()">
+      <option value="">Todos los estados</option>
+      <option value="ok">Con stock</option>
+      <option value="low">Stock bajo</option>
+      <option value="out">Sin stock</option>
+    </select>
+    <select id="filter-ultimos" onchange="inventarioPage=0;renderInventarioTable()" title="Filtrar art&iacute;culos incluidos en la &uacute;ltima carga">
+      <option value="">Todas las cargas</option>
+      <option value="last">&Uacute;ltimos movimientos</option>
+    </select>
+    <button onclick="exportInventarioCompleto()" title="Exportar inventario completo a Excel"><i class="ti ti-table-export"></i> Exportar completo</button>
+    <button onclick="exportStockAlertas()" title="Exportar solo artículos con stock bajo o sin stock" style="color:var(--red-text);border-color:#6A1010;background:var(--red-bg)"><i class="ti ti-alert-triangle"></i> Exportar alertas</button>
+  </div>
+  <div class="card table-wrap">
+    <table>
+      <thead><tr>
+        <th>Código</th><th>Nombre</th><th>Proveedor</th>
+        <th style="text-align:right">Stock inicial</th>
+        <th style="text-align:right">Vendido</th>
+        <th style="text-align:right">Disponible</th>
+        <th>Estado</th>
+        <th style="text-align:right">Umbral mín.</th>
+        <th>Último movimiento</th>
+      </tr></thead>
+      <tbody id="inventario-tbody"><tr><td colspan="9"><div class="empty"><i class="ti ti-database-off"></i>Cargá la base de datos e importá ventas para ver el inventario</div></td></tr></tbody>
+    </table>
+  </div>
+  <div id="inventario-pagination" style="display:flex;gap:8px;justify-content:center;align-items:center;margin:0 0 1rem"></div>
+</div>
+
+<!-- IMPORTAR VENTAS -->
+<div id="view-importar" class="view">
+  <div class="card">
+    <div class="card-title">Formato esperado del Excel de ventas</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+      <span class="tag">codigo_articulo</span><span class="tag">nombre_articulo</span><span class="tag">factura_nota</span><span class="tag">valor</span>
+      <span style="font-size:12px;color:var(--text-secondary);align-self:center">+ columnas extras ignoradas</span>
+    </div>
+    <p style="font-size:13px;color:var(--text-secondary)">Cada fila = una venta. Si un código del Excel <strong>no existe en la base de datos</strong>, el sistema te pedirá decidir qué hacer antes de importar.</p>
+  </div>
+
+  <div class="card">
+    <div class="card-title">Subir archivo de ventas (.xlsx / .xls / .csv)</div>
+    <label for="excel-file">
+      <div class="upload-zone">
+        <i class="ti ti-file-spreadsheet"></i>
+        <p><strong>Hacé clic para elegir</strong> o arrastrá el archivo acá</p>
+        <p style="margin-top:6px;font-size:12px">Exportación semanal de ventas</p>
+      </div>
+    </label>
+    <input type="file" id="excel-file" accept=".xlsx,.xls,.csv" onchange="handleSalesFile(event)">
+  </div>
+
+  <div id="preview-section" style="display:none">
+    <div class="card">
+      <div class="card-title">Vista previa — primeras 5 filas</div>
+      <div class="table-wrap"><table id="preview-table"></table></div>
+    </div>
+    <div class="card">
+      <div class="card-title">Mapeo de columnas</div>
+      <div class="mapper-grid" id="mapper-fields"></div>
+      <div style="margin-top:1.25rem;display:flex;gap:8px">
+        <button class="primary" onclick="analyzeImport()"><i class="ti ti-search"></i> Analizar importación</button>
+        <button onclick="cancelImport()"><i class="ti ti-x"></i> Cancelar</button>
+      </div>
+    </div>
+
+    <!-- UNKNOWN ARTICLES WIZARD -->
+    <div id="unknown-wizard" style="display:none">
+      <div class="unknown-panel">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
+          <div style="font-size:14px;font-weight:500;color:var(--purple-text);display:flex;align-items:center;gap:8px">
+            <i class="ti ti-alert-circle"></i>
+            <span id="unknown-title">Artículos no reconocidos</span>
+          </div>
+          <span style="font-size:12px;color:var(--text-secondary)" id="unknown-progress-label"></span>
+        </div>
+        <p style="font-size:13px;color:var(--purple-text);margin-bottom:14px">
+          Los siguientes artículos del Excel <strong>no existen en la base de datos</strong>. Revisá uno por uno antes de continuar.
+        </p>
+        <div id="unknown-items-container"></div>
+      </div>
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <button class="primary" id="btn-continue-import" onclick="proceedToMissing()"><i class="ti ti-arrow-right"></i> Continuar</button>
+        <button onclick="cancelImport()"><i class="ti ti-x"></i> Cancelar</button>
+      </div>
+    </div>
+
+    <!-- MISSING (in BD but not in sales) -->
+    <div id="missing-review" style="display:none">
+      <div class="missing-panel">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+          <div class="missing-panel-title"><i class="ti ti-alert-triangle"></i><span id="missing-count-label"></span></div>
+          <div style="display:flex;gap:6px">
+            <select id="bulk-action" style="font-size:12px;padding:5px 8px">
+              <option value="">Acción masiva...</option>
+              <option value="ignorar">Ignorar todos</option>
+              <option value="cero">Poner stock en 0</option>
+              <option value="mantener">Mantener sin cambios</option>
+              <option value="eliminar">Eliminar del inventario</option>
+            </select>
+            <button class="btn-sm" onclick="applyBulkAction()"><i class="ti ti-check"></i> Aplicar</button>
+          </div>
+        </div>
+        <p style="font-size:12px;color:var(--purple-text);margin-bottom:12px">Artículos en la base de datos que <strong>no aparecieron en el Excel</strong> esta semana.</p>
+        <div id="missing-rows-list"></div>
+      </div>
+      <div style="display:flex;gap:8px">
+        <button class="primary" onclick="confirmImport()"><i class="ti ti-check"></i> Confirmar importación</button>
+        <button onclick="cancelImport()"><i class="ti ti-x"></i> Cancelar</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- HISTORIAL -->
+<div id="view-historial" class="view">
+  <div class="card">
+    <div class="card-title">Importaciones realizadas</div>
+    <div id="import-log-list"><div class="empty"><i class="ti ti-history"></i>Aún no se realizaron importaciones</div></div>
+  </div>
+  <div class="card">
+    <div class="card-title">Ventas importadas por semana</div>
+    <div style="position:relative;height:240px"><canvas id="weeklyCanvas"></canvas></div>
+  </div>
+  <!-- Ventas individuales con editar/eliminar -->
+  <div class="card">
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:1rem">
+      <div class="card-title" style="margin-bottom:0">Ventas individuales</div>
+      <input type="text" id="historial-venta-filtro" placeholder="Filtrar por artículo, cliente…"
+        oninput="renderVentasIndividuales()" style="font-size:12px;padding:5px 10px;width:200px">
+    </div>
+    <div id="ventas-individuales-list"><div class="empty"><i class="ti ti-receipt"></i>Sin ventas en el período actual</div></div>
+  </div>
+</div>
+
+<!-- COMPRAS -->
+<div id="view-compras" class="view">
+  <div class="card">
+    <div class="card-title">Nueva factura de compra</div>
+    <p style="font-size:13px;color:var(--text-secondary);margin-bottom:1rem">
+      Registrá una compra a proveedor. El stock de cada artículo se incrementará al confirmar.
+    </p>
+    <div class="form-grid" style="margin-bottom:1rem">
+      <div class="form-row">
+        <div class="form-group">
+          <label>Proveedor</label>
+          <div style="position:relative">
+            <input type="text" id="compra-proveedor" placeholder="Escribí el nombre del proveedor..." style="width:100%" oninput="filtrarArticulosPorProveedor()" autocomplete="off">
+            <div id="compra-prov-suggestions" style="display:none;position:absolute;top:100%;left:0;right:0;z-index:60;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);max-height:160px;overflow-y:auto;margin-top:2px"></div>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>N° de factura <span style="color:var(--text-hint);font-weight:400">(opcional)</span></label>
+          <input type="text" id="compra-nro-factura" placeholder="ej: 0001-00012345">
+        </div>
+      </div>
+      <div class="form-group">
+        <label>Fecha</label>
+        <input type="text" id="compra-fecha" placeholder="dd/mm/aaaa">
+      </div>
+    </div>
+
+    <!-- Artículo selector -->
+    <div style="background:var(--bg-secondary);border:1px solid var(--border);border-radius:var(--radius-lg);padding:1rem;margin-bottom:1rem">
+      <div class="card-title" style="margin-bottom:.75rem">Agregar artículo a la factura</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
+        <div class="form-group" style="flex:2;min-width:200px">
+          <label>Artículo</label>
+          <div style="position:relative">
+            <input type="text" id="compra-art-search" placeholder="Buscar por código o nombre..." oninput="buscarArticuloCompra()" onfocus="buscarArticuloCompra()" autocomplete="off" style="width:100%">
+            <div id="compra-art-results" style="display:none;position:absolute;top:100%;left:0;right:0;z-index:50;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);max-height:200px;overflow-y:auto;margin-top:2px"></div>
+          </div>
+          <div id="compra-art-selected" style="display:none;margin-top:4px;font-size:12px;padding:4px 8px;background:var(--green-bg);border-radius:var(--radius);color:var(--green-text)"></div>
+          <div id="compra-codigo-proveedor-wrap" class="form-group" style="display:none;margin-top:8px">
+            <label for="compra-codigo-proveedor">Código de proveedor</label>
+            <input type="text" id="compra-codigo-proveedor" onchange="actualizarCodigoProveedorCompra(this.value)" style="width:100%">
+          </div>
+        </div>
+        <div class="form-group" style="width:110px">
+          <label>Cantidad</label>
+          <input type="number" id="compra-art-cant" min="1" value="1" style="width:100%">
+        </div>
+        <div class="form-group" style="width:130px">
+          <label>Precio unitario</label>
+          <input type="number" id="compra-art-precio" min="0" value="0" style="width:100%">
+        </div>
+        <button onclick="agregarItemCompra()" style="align-self:flex-end;margin-bottom:1px"><i class="ti ti-plus"></i> Agregar</button>
+      </div>
+    </div>
+
+    <!-- Items de la factura -->
+    <div id="compra-items-container" style="display:none;margin-bottom:1rem">
+      <div class="card-title">Artículos en esta factura</div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr>
+            <th>Código</th><th>Nombre</th><th>Proveedor art.</th>
+            <th style="text-align:right">Cant.</th>
+            <th style="text-align:right">P. Unit.</th>
+            <th style="text-align:right">Subtotal</th>
+            <th></th>
+          </tr></thead>
+          <tbody id="compra-items-tbody"></tbody>
+          <tfoot>
+            <tr><td colspan="5" style="text-align:right;font-weight:500;font-size:13px">Total:</td>
+            <td style="text-align:right;font-weight:500;font-size:14px;color:var(--blue)" id="compra-total">$0</td>
+            <td></td></tr>
+          </tfoot>
+        </table>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:8px">
+      <button class="primary" onclick="confirmarCompra()"><i class="ti ti-check"></i> Confirmar compra</button>
+      <button onclick="cancelarCompra()"><i class="ti ti-x"></i> Limpiar</button>
+    </div>
+  </div>
+
+  <!-- Historial de compras -->
+  <div class="card">
+    <div class="card-title">Historial de compras</div>
+    <div id="compras-historial-list"><div class="empty"><i class="ti ti-shopping-cart-off"></i>Aún no se registraron compras</div></div>
+  </div>
+</div>
+
+<!-- AJUSTES DE MERCADERÍA -->
+<div id="view-ajustes" class="view">
+
+  <!-- Formulario de nuevo ajuste -->
+  <div class="card">
+    <div class="card-title"><i class="ti ti-scale" style="margin-right:6px"></i>Nuevo ajuste de mercadería</div>
+
+    <!-- Selector de modo -->
+    <div style="display:flex;gap:6px;margin-bottom:1.25rem;flex-wrap:wrap">
+      <button id="ajuste-modo-conteo"  class="ajuste-modo-btn active" onclick="setModoAjuste('conteo')">
+        <i class="ti ti-clipboard-check"></i> Conteo físico
+      </button>
+      <button id="ajuste-modo-ingreso" class="ajuste-modo-btn" onclick="setModoAjuste('ingreso')">
+        <i class="ti ti-arrow-bar-to-down" style="color:var(--green-text)"></i> Ingreso de stock
+      </button>
+      <button id="ajuste-modo-egreso"  class="ajuste-modo-btn" onclick="setModoAjuste('egreso')">
+        <i class="ti ti-arrow-bar-up" style="color:var(--red-text)"></i> Egreso de stock
+      </button>
+    </div>
+    <div id="ajuste-modo-desc" style="font-size:12px;color:var(--text-secondary);margin-bottom:1rem;padding:8px 12px;background:var(--bg-secondary);border-radius:var(--radius)">
+      📋 <strong>Conteo físico:</strong> ingresá el stock real contado. El disponible se actualiza al valor exacto ingresado.
+    </div>
+
+    <div class="form-grid">
+      <div class="form-group">
+        <label>Artículo a ajustar</label>
+        <div style="position:relative">
+          <input type="text" id="ajuste-art-search" placeholder="Buscar por código o nombre…"
+            oninput="buscarArticuloAjuste()" onfocus="buscarArticuloAjuste()" autocomplete="off" style="width:100%">
+          <div id="ajuste-art-results" style="display:none;position:absolute;top:100%;left:0;right:0;z-index:50;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);max-height:220px;overflow-y:auto;margin-top:2px;box-shadow:0 4px 20px rgba(0,0,0,0.3)"></div>
+        </div>
+        <div id="ajuste-art-chip" style="display:none;margin-top:6px;font-size:13px;background:var(--blue-bg);border:1px solid var(--orange);border-radius:var(--radius);padding:8px 12px">
+          <div style="font-weight:500" id="ajuste-art-chip-nombre"></div>
+          <div style="font-size:12px;color:var(--text-secondary);margin-top:2px" id="ajuste-art-chip-info"></div>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label id="ajuste-cantidad-label">Cantidad contada (stock real)</label>
+        <input type="number" id="ajuste-cantidad" min="0" value="" placeholder="Ingresá la cantidad" style="width:100%" oninput="actualizarDiferencia()">
+        <div id="ajuste-diferencia" style="font-size:12px;margin-top:6px;color:var(--text-secondary);min-height:18px"></div>
+      </div>
+
+      <div class="form-group">
+        <label>Observación <span style="color:var(--red-text);font-size:11px">* obligatoria</span></label>
+        <input type="text" id="ajuste-nota" placeholder="Ej: Control mensual — depósito principal" style="width:100%" maxlength="200">
+      </div>
+    </div>
+
+    <div style="display:flex;gap:8px;margin-top:1rem;flex-wrap:wrap">
+      <button class="primary" onclick="confirmarAjuste()"><i class="ti ti-check"></i> Confirmar ajuste</button>
+      <button onclick="cancelarAjuste()"><i class="ti ti-x"></i> Cancelar</button>
+    </div>
+  </div>
+
+  <!-- Historial de ajustes -->
+  <div class="card">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1rem;flex-wrap:wrap;gap:8px">
+      <div class="card-title" style="margin-bottom:0">Historial de ajustes</div>
+      <div style="display:flex;gap:6px;align-items:center">
+        <input type="text" id="ajuste-filtro" placeholder="Filtrar…" style="font-size:12px;padding:5px 10px;width:160px"
+          oninput="renderAjustesHistorial()">
+      </div>
+    </div>
+    <div id="ajustes-historial-list"><div class="empty"><i class="ti ti-scale"></i>No se registraron ajustes aún</div></div>
+  </div>
+</div>
+
+<!-- MODAL EDITAR AJUSTE -->
+<div id="edit-ajuste-modal" class="modal-backdrop" style="display:none">
+  <div class="modal-box" style="max-width:480px">
+    <div class="modal-title">Editar ajuste</div>
+    <input type="hidden" id="ea-id">
+    <div class="form-grid">
+      <div class="form-group">
+        <label>Artículo</label>
+        <div id="ea-art-info" style="font-size:13px;padding:8px 10px;background:var(--bg-secondary);border-radius:var(--radius);color:var(--text-secondary)"></div>
+      </div>
+      <div class="form-group">
+        <label>Cantidad nueva</label>
+        <input type="number" id="ea-cantidad" min="0" style="width:100%">
+        <div id="ea-diferencia" style="font-size:12px;margin-top:4px;color:var(--text-secondary)"></div>
+      </div>
+      <div class="form-group">
+        <label>Observación</label>
+        <input type="text" id="ea-nota" maxlength="200" style="width:100%">
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button onclick="cerrarEditAjuste()">Cancelar</button>
+      <button class="primary" onclick="guardarEditAjuste()"><i class="ti ti-check"></i> Guardar cambios</button>
+    </div>
+  </div>
+</div>
+
+<!-- SNAPSHOTS -->
+<div id="view-snapshots" class="view">
+
+  <!-- Panel de diagnóstico del inventario -->
+  <div class="card" style="border-color:var(--amber);background:var(--amber-bg)">
+    <div style="display:flex;align-items:center;gap:10px;margin-bottom:1rem">
+      <i class="ti ti-activity" style="font-size:20px;color:var(--amber-text)"></i>
+      <div class="card-title" style="margin-bottom:0;color:var(--amber-text)">Diagnóstico del inventario</div>
+      <button onclick="InventoryService.runDiagnostic()" style="margin-left:auto;font-size:12px;padding:5px 12px">
+        <i class="ti ti-refresh"></i> Actualizar
+      </button>
+    </div>
+    <div id="inventory-diagnostic">
+      <div class="empty" style="padding:1rem"><i class="ti ti-loader-2"></i>Calculando…</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">Versiones guardadas del stock</div>
+    <p style="font-size:13px;color:var(--text-secondary);margin-bottom:1rem">
+      Antes de cada importación se guarda automáticamente una versión del estado del inventario. Podés restaurar cualquiera si se cargó algo mal. Se guardan las últimas 15 versiones.
+    </p>
+    <button onclick="createManualSnapshot()" style="margin-bottom:1rem"><i class="ti ti-device-floppy"></i> Guardar versión ahora</button>
+    <div id="snapshot-list"><div class="empty"><i class="ti ti-device-floppy"></i>No hay versiones guardadas aún</div></div>
+  </div>
+
+  <!-- Zona peligrosa -->
+  <div class="card" style="border-color:#6A1010;background:var(--red-bg)">
+    <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">
+      <i class="ti ti-alert-octagon" style="font-size:20px;color:var(--red-text);flex-shrink:0"></i>
+      <div class="card-title" style="margin-bottom:0;color:var(--red-text)">Zona peligrosa — Reset completo</div>
+    </div>
+    <p style="font-size:13px;color:var(--red-text);margin-bottom:1rem;opacity:0.85;line-height:1.6">
+      Borra <strong>toda</strong> la información: artículos, ventas, compras, ajustes, historial de importaciones y versiones guardadas. El inventario queda en cero. <strong>Esta acción es irreversible.</strong>
+    </p>
+    <button onclick="resetCompleto()" style="color:var(--red-text);border-color:#6A1010;background:rgba(196,48,48,0.15)">
+      <i class="ti ti-trash-x"></i> Borrar todo y resetear a cero
+    </button>
+  </div>
+</div>
+
+<!-- KARDEX / HISTORIAL DE MOVIMIENTOS -->
+<div id="view-kardex" class="view">
+  <div class="card">
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:1rem">
+      <div class="card-title" style="margin-bottom:0"><i class="ti ti-list-details" style="margin-right:6px"></i>Historial de movimientos</div>
+      <button onclick="exportKardex()" style="font-size:12px;padding:5px 12px"><i class="ti ti-table-export"></i> Exportar Excel</button>
+    </div>
+    <!-- Filtros -->
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:1rem">
+      <div style="position:relative;flex:2;min-width:180px">
+        <input type="text" id="kardex-filtro-art" placeholder="Filtrar por artículo o código…"
+          oninput="filtrarKardex()" style="width:100%">
+      </div>
+      <input type="text" id="kardex-desde" placeholder="Desde dd/mm/aaaa" style="width:130px;font-size:13px"
+        oninput="renderKardex()">
+      <input type="text" id="kardex-hasta" placeholder="Hasta dd/mm/aaaa" style="width:130px;font-size:13px"
+        oninput="renderKardex()">
+      <select id="kardex-tipo" onchange="renderKardex()" style="font-size:13px">
+        <option value="">Todos los tipos</option>
+        <option value="COMPRA">COMPRA</option>
+        <option value="VENTA">VENTA</option>
+        <option value="NCV">NCV</option>
+        <option value="NDV">NDV</option>
+        <option value="AJUSTE_CONTEO">AJUSTE_CONTEO</option>
+        <option value="AJUSTE_INGRESO">AJUSTE_INGRESO</option>
+        <option value="AJUSTE_EGRESO">AJUSTE_EGRESO</option>
+      </select>
+      <button onclick="limpiarFiltrosKardex()" style="font-size:12px;padding:5px 10px"><i class="ti ti-x"></i> Limpiar</button>
+    </div>
+    <div id="kardex-resumen" style="font-size:12px;color:var(--text-secondary);margin-bottom:8px"></div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr>
+          <th>Fecha/Hora</th>
+          <th>Tipo</th>
+          <th>Artículo</th>
+          <th style="text-align:right">Cant.</th>
+          <th style="text-align:right">Ant.</th>
+          <th style="text-align:right">Post.</th>
+          <th>Usuario</th>
+          <th>Obs.</th>
+        </tr></thead>
+        <tbody id="kardex-tbody">
+          <tr><td colspan="8"><div class="empty"><i class="ti ti-list-details"></i>Sin movimientos registrados aún</div></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div id="kardex-paginacion" style="display:flex;gap:6px;justify-content:center;margin-top:1rem;align-items:center"></div>
+    <div style="text-align:center;margin-top:8px">
+      <button id="kardex-load-more-btn" onclick="loadKardexMore()" style="display:none;font-size:12px;padding:6px 14px">
+        <i class="ti ti-download"></i> Cargar más movimientos desde la base
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- DIAGNÓSTICO DEL SISTEMA -->
+<div id="view-diagnostico" class="view">
+  <div class="card">
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:1rem">
+      <div class="card-title" style="margin-bottom:0"><i class="ti ti-stethoscope" style="margin-right:6px"></i>Diagnóstico del Sistema</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="primary" onclick="ejecutarDiagnostico()"><i class="ti ti-player-play"></i> Ejecutar diagnóstico</button>
+        <button onclick="exportarDiagnostico()" id="diag-export-btn" disabled><i class="ti ti-download"></i> Exportar informe</button>
+      </div>
+    </div>
+    <div style="font-size:12px;color:var(--text-secondary);display:flex;gap:16px;flex-wrap:wrap;margin-bottom:1rem">
+      <span id="diag-last-run">Último diagnóstico: nunca ejecutado</span>
+      <span id="diag-exec-time"></span>
+    </div>
+    <div id="diag-summary" style="display:none;margin-bottom:1rem"></div>
+    <div id="diag-results"><div class="empty"><i class="ti ti-stethoscope"></i>Ejecutá el diagnóstico para revisar la integridad de la base de datos</div></div>
+  </div>
+</div>
+
+<!-- MODAL EDITAR VENTA -->
+<div id="edit-venta-modal" class="modal-backdrop" style="display:none">
+  <div class="modal-box" style="max-width:520px">
+    <div class="modal-title">Editar venta</div>
+    <input type="hidden" id="ev-venta-idx">
+    <div class="form-grid">
+      <div class="form-group">
+        <label>Artículo</label>
+        <div style="position:relative">
+          <input type="text" id="ev-art-search" placeholder="Buscar por código o nombre…"
+            oninput="buscarArticuloEditVenta()" onfocus="buscarArticuloEditVenta()" autocomplete="off" style="width:100%">
+          <div id="ev-art-results" style="display:none;position:absolute;top:100%;left:0;right:0;z-index:60;
+            background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);
+            max-height:200px;overflow-y:auto;margin-top:2px;box-shadow:0 4px 20px rgba(0,0,0,0.3)"></div>
+        </div>
+        <div id="ev-art-chip" style="display:none;margin-top:5px;font-size:12px;
+          padding:5px 10px;background:var(--blue-bg);border-radius:var(--radius);color:var(--blue-text)">
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label>Cantidad</label>
+          <input type="number" id="ev-cantidad" min="0" step="any" style="width:100%">
+        </div>
+        <div class="form-group">
+          <label>Tipo comprobante</label>
+          <select id="ev-tipocomp" style="width:100%">
+            <option value="FAC">FAC — Factura (resta stock)</option>
+            <option value="NCV">NCV — Nota crédito (suma stock)</option>
+            <option value="NDV">NDV — Nota débito (suma stock)</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-group">
+        <label>Fecha de la venta</label>
+        <input type="text" id="ev-fecha" placeholder="dd/mm/aaaa" style="width:100%">
+      </div>
+      <div class="form-group">
+        <label>Observación <span style="color:var(--text-hint);font-weight:400">(opcional)</span></label>
+        <input type="text" id="ev-obs" maxlength="200" style="width:100%">
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button onclick="cerrarEditVenta()">Cancelar</button>
+      <button class="primary" onclick="guardarEditVenta()"><i class="ti ti-check"></i> Guardar cambios</button>
+    </div>
+  </div>
+</div>
+
+<div class="app-footer">
+  Gestión de Stock TodoPuros<sup>®</sup> &nbsp;·&nbsp; Desarrollado por <strong>ZekeDev</strong> &nbsp;·&nbsp; Todos los derechos reservados
+</div>
+</div><!-- /app-shell -->
+</div><!-- /app-content -->
+
+<div id="import-loading-screen" class="import-loading-screen" role="status" aria-live="polite" aria-label="Cargando importación">
+  <div class="import-loading-spinner" aria-hidden="true"></div>
+  <div class="import-loading-text">Aplicando movimientos de ventas…</div>
+</div>
+
+<!-- MODAL artículo -->
+<div id="modal-backdrop" class="modal-backdrop">
+  <div class="modal-box">
+    <div class="modal-title" id="modal-title">Agregar artículo</div>
+    <div class="form-grid">
+      <div class="form-group"><label>Código</label><input type="text" id="new-codigo" placeholder="ej: ART-001"></div>
+      <div class="form-group"><label>Nombre</label><input type="text" id="new-nombre" placeholder="Nombre del artículo"></div>
+      <div class="form-group"><label>Proveedor <span style="color:var(--text-hint);font-weight:400">(opcional)</span></label><input type="text" id="new-proveedor" placeholder="Nombre del proveedor"></div>
+      <div class="form-group"><label>Código de proveedor</label><input type="text" id="new-codigo-proveedor" placeholder="Código usado por el proveedor"></div>
+      <div class="form-row">
+        <div class="form-group"><label>Stock inicial</label><input type="number" id="new-stock" placeholder="100" min="0"></div>
+        <div class="form-group"><label>Umbral mínimo</label><input type="number" id="new-umbral" placeholder="10" min="0"></div>
+      </div>
+      <div class="form-group"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="new-hot"> Alta rotación (marcar manualmente)</label></div>
+    </div>
+    <div class="modal-footer">
+      <button onclick="closeModal()">Cancelar</button>
+      <button class="primary" onclick="saveArticle()"><i class="ti ti-check"></i> Guardar</button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL editar artículo -->
+<div id="edit-modal-backdrop" class="modal-backdrop">
+  <div class="modal-box">
+    <div class="modal-title">Editar artículo</div>
+    <input type="hidden" id="edit-original-codigo">
+    <div class="form-grid">
+      <div class="form-group"><label>Código <span style="color:var(--text-hint);font-weight:400">(usá el botón 'Cambiar código' en la tabla para esto)</span></label><input type="text" id="edit-codigo" disabled style="opacity:.6;cursor:not-allowed"></div>
+      <div class="form-group"><label>Nombre</label><input type="text" id="edit-nombre"></div>
+      <div class="form-group"><label>Proveedor <span style="color:var(--text-hint);font-weight:400">(opcional)</span></label><input type="text" id="edit-proveedor" placeholder="Nombre del proveedor"></div>
+      <div class="form-group"><label>Código de proveedor</label><input type="text" id="edit-codigo-proveedor" placeholder="Código usado por el proveedor"></div>
+      <div class="form-row">
+        <div class="form-group"><label>Stock inicial</label><input type="number" id="edit-stock" min="0"></div>
+        <div class="form-group"><label>Umbral mínimo</label><input type="number" id="edit-umbral" min="0"></div>
+      </div>
+      <div class="form-group"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="edit-hot"> Alta rotación</label></div>
+    </div>
+    <div class="modal-footer">
+      <button onclick="closeEditModal()">Cancelar</button>
+      <button class="primary" onclick="saveEditArticle()"><i class="ti ti-check"></i> Guardar cambios</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+
+<!-- Firebase compat SDK — mismo scope que el resto del JS, sin timing issues -->
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
+<script src="assets/js/firebase.js"></script>
+
+<script src="assets/js/app.js"></script>
+</body>
+</html>

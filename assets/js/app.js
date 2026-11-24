@@ -1,1345 +1,3 @@
-
-<!DOCTYPE html>
-<html lang="es">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Gestión de Stock — TodoPuros</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500&family=DM+Mono:wght@400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@2.44.0/tabler-icons.min.css">
-<style>
-*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
-:root{
-  /* Dark theme */
-  --bg:#1C1C1E;--bg-secondary:#252527;--bg-tertiary:#111113;
-  --text:#F0EEE9;--text-secondary:#A09E9A;--text-hint:#6B6965;
-  --border:rgba(255,255,255,0.09);--border-med:rgba(255,255,255,0.16);
-  --radius:8px;--radius-lg:12px;
-  --font:'DM Sans',sans-serif;--mono:'DM Mono',monospace;
-  /* Orange accent */
-  --blue:#E8680A;--blue-bg:#2E1C08;--blue-text:#F5933A;
-  --green:#4A9A2A;--green-bg:#162208;--green-text:#7DC855;
-  --amber:#C47A10;--amber-bg:#2A1E07;--amber-text:#E8A83A;
-  --red:#C43030;--red-bg:#2A0D0D;--red-text:#F07070;
-  --purple:#7060D0;--purple-bg:#1A1630;--purple-text:#A898F0;
-  --teal:#1A9070;--teal-bg:#091E18;--teal-text:#40C8A0;
-  --orange:#E8680A;--orange-bg:#2E1C08;--orange-text:#F5933A;
-}
-body{font-family:var(--font);background:var(--bg-tertiary);color:var(--text);font-size:15px;line-height:1.5;min-height:100vh;color-scheme:dark}
-.app-shell{max-width:1140px;margin:0 auto;padding:2rem 1.5rem 5rem}
-
-/* Header */
-.app-header{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:2rem}
-.brand-row{display:flex;align-items:baseline;gap:8px}
-.app-title{font-size:22px;font-weight:500}
-.brand-name{font-size:22px;font-weight:500;color:var(--orange)}
-.brand-reg{font-size:10px;vertical-align:super;color:var(--text-secondary)}
-.app-sub{font-size:12px;color:var(--text-secondary);margin-top:3px}
-.header-actions{display:flex;gap:8px;align-items:center}
-
-/* Nav */
-.nav{display:flex;margin-bottom:2rem;background:var(--bg);border-radius:var(--radius-lg);border:1px solid var(--border);overflow:hidden}
-.nav-btn{flex:1;background:none;border:none;border-right:1px solid var(--border);padding:11px 10px;font-size:13px;cursor:pointer;color:var(--text-secondary);font-family:var(--font);transition:all 0.15s;display:flex;align-items:center;justify-content:center;gap:5px}
-.nav-btn:last-child{border-right:none}
-.nav-btn.active{background:var(--orange);color:#fff;font-weight:500}
-.nav-btn:hover:not(.active){background:var(--bg-secondary);color:var(--text)}
-
-.view{display:none}.view.active{display:block}
-
-/* Metrics */
-.metric-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:1.5rem}
-.metric{background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-lg);padding:1rem 1.1rem}
-.metric-label{font-size:11px;color:var(--text-secondary);margin-bottom:8px;text-transform:uppercase;letter-spacing:0.04em}
-.metric-value{font-size:26px;font-weight:500}
-.metric-value.blue{color:var(--orange)}.metric-value.red{color:var(--red)}.metric-value.green{color:var(--green)}.metric-value.amber{color:var(--amber)}.metric-value.purple{color:var(--purple)}
-.metric-value.sm{font-size:14px;padding-top:5px}
-
-/* Cards */
-.card{background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-lg);padding:1.25rem;margin-bottom:1rem}
-.card-title{font-size:11px;font-weight:500;color:var(--text-secondary);text-transform:uppercase;letter-spacing:0.05em;margin-bottom:1rem}
-
-/* Alerts */
-.alert{border-radius:var(--radius);padding:10px 14px;font-size:13px;margin-bottom:1rem;display:none;align-items:center;gap:8px}
-.alert-amber{background:var(--amber-bg);border:1px solid #6A4010;color:var(--amber-text)}
-.alert-red{background:var(--red-bg);border:1px solid #6A1010;color:var(--red-text)}
-.alert-blue{background:var(--blue-bg);border:1px solid #6A3808;color:var(--blue-text)}
-.alert-purple{background:var(--purple-bg);border:1px solid #4A40A0;color:var(--purple-text)}
-
-/* Two col */
-.two-col{display:grid;grid-template-columns:1.4fr 1fr;gap:1rem}
-@media(max-width:700px){.two-col{grid-template-columns:1fr}}
-
-/* Tables */
-.table-wrap{overflow-x:auto}
-table{width:100%;font-size:13px;border-collapse:collapse}
-th{text-align:left;padding:8px 10px;font-weight:500;font-size:11px;color:var(--text-secondary);border-bottom:1px solid var(--border);text-transform:uppercase;letter-spacing:0.04em}
-td{padding:9px 10px;border-bottom:1px solid var(--border);vertical-align:middle}
-tr:last-child td{border-bottom:none}
-tbody tr:hover td{background:var(--bg-secondary)}
-tr.row-missing td{background:#2A1E07}
-tr.row-missing:hover td{background:#3A2A0A}
-tr.row-unknown td{background:#1A1630}
-tr.row-unknown:hover td{background:#252045}
-
-/* Badges */
-.badge{display:inline-block;padding:3px 9px;border-radius:99px;font-size:11px;font-weight:500}
-.badge-ok{background:var(--green-bg);color:var(--green-text)}
-.badge-low{background:var(--amber-bg);color:var(--amber-text)}
-.badge-out{background:var(--red-bg);color:var(--red-text)}
-.badge-missing{background:var(--purple-bg);color:var(--purple-text)}
-.badge-unknown{background:var(--purple-bg);color:var(--purple-text);border:1px solid #4A40A0}
-.badge-new{background:var(--blue-bg);color:var(--blue-text)}
-
-/* Search */
-.search-row{display:flex;gap:8px;margin-bottom:1rem}
-.search-row input,.search-row select{font-family:var(--font);font-size:13px;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);padding:8px 12px;color:var(--text);outline:none}
-.search-row input{flex:1}
-.search-row input:focus,.search-row select:focus{border-color:var(--orange)}
-
-/* Upload */
-.upload-zone{border:2px dashed var(--border-med);border-radius:var(--radius-lg);padding:2.5rem 1rem;text-align:center;cursor:pointer;transition:background 0.15s}
-.upload-zone:hover{background:var(--bg-secondary);border-color:var(--orange)}
-.upload-zone .ti{font-size:32px;color:var(--text-secondary);display:block;margin-bottom:12px}
-.upload-zone p{font-size:14px;color:var(--text-secondary)}
-.upload-zone strong{color:var(--text)}
-input[type="file"]{display:none}
-
-/* Buttons */
-button{font-family:var(--font);font-size:13px;border:1px solid var(--border-med);background:var(--bg);color:var(--text);border-radius:var(--radius);padding:8px 16px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;transition:all 0.12s}
-button:hover{background:var(--bg-secondary)}
-button:active{transform:scale(0.98)}
-button.primary{background:var(--orange);color:#fff;border-color:transparent}
-button.primary:hover{opacity:0.85}
-button.btn-success{background:var(--green-bg);color:var(--green-text);border-color:#2A5010}
-button.btn-success:hover{background:#1E3A08}
-button.btn-sm{padding:5px 10px;font-size:12px}
-button.btn-icon{padding:6px 8px;border-radius:var(--radius)}
-
-/* Inputs */
-input[type="text"],input[type="number"],select{font-family:var(--font);font-size:13px;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);padding:8px 10px;color:var(--text);outline:none}
-input[type="text"]:focus,input[type="number"]:focus,select:focus{border-color:var(--orange);box-shadow:0 0 0 3px rgba(232,104,10,0.15)}
-
-/* Tag */
-.tag{background:var(--bg-secondary);border-radius:var(--radius);padding:3px 10px;font-size:12px;color:var(--text-secondary);font-family:var(--mono);display:inline-block}
-
-/* Bar chart */
-.bar-wrap{display:flex;align-items:center;gap:8px;padding:5px 0}
-.bar-label{font-size:12px;color:var(--text-secondary);width:140px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex-shrink:0}
-.bar-track{flex:1;height:10px;background:var(--bg-tertiary);border-radius:99px;overflow:hidden}
-.bar-fill{height:100%;border-radius:99px;background:var(--orange);transition:width 0.4s ease}
-.bar-val{font-size:12px;color:var(--text-secondary);width:36px;text-align:right}
-
-/* Progress */
-.prog-row{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:13px}
-.prog-track{height:8px;background:var(--bg-tertiary);border-radius:99px;overflow:hidden;margin-bottom:14px}
-.prog-fill{height:100%;border-radius:99px;transition:width 0.4s}
-
-/* Log */
-.log-item{display:flex;align-items:flex-start;gap:10px;padding:10px 0;border-bottom:1px solid var(--border)}
-.log-item:last-child{border-bottom:none}
-.log-dot{width:8px;height:8px;border-radius:50%;margin-top:5px;flex-shrink:0}
-.log-meta{font-size:11px;color:var(--text-hint);margin-top:2px}
-
-/* Empty */
-.empty{text-align:center;padding:3rem 1rem;color:var(--text-secondary);font-size:14px}
-.empty .ti{font-size:36px;display:block;margin-bottom:12px;opacity:0.35}
-
-/* Mapper */
-.mapper-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.mapper-grid label{font-size:12px;color:var(--text-secondary);display:block;margin-bottom:5px}
-.mapper-grid select{width:100%}
-
-/* Missing panel */
-.missing-panel{background:var(--purple-bg);border:1px solid #4A40A0;border-radius:var(--radius-lg);padding:1.25rem;margin-bottom:1rem}
-.missing-panel-title{font-size:13px;font-weight:500;color:var(--purple-text);display:flex;align-items:center;gap:8px;margin-bottom:8px}
-.missing-row{display:flex;align-items:center;gap:10px;padding:8px 10px;background:var(--bg);border-radius:var(--radius);margin-bottom:6px;border:1px solid #AFA9EC}
-.missing-row:last-child{margin-bottom:0}
-.missing-cod{font-family:var(--mono);font-size:12px;color:var(--text-secondary);width:110px;flex-shrink:0}
-.missing-nom{flex:1;font-size:13px}
-.missing-stock{font-size:12px;color:var(--text-secondary);width:80px;text-align:right;flex-shrink:0}
-
-/* Unknown articles wizard */
-.unknown-panel{background:var(--purple-bg);border:1px solid #4A40A0;border-radius:var(--radius-lg);padding:1.25rem;margin-bottom:1rem}
-.unknown-item{background:var(--bg-secondary);border:1px solid #4A40A0;border-radius:var(--radius);padding:1rem;margin-bottom:10px}
-.unknown-item:last-child{margin-bottom:0}
-.unknown-header{display:flex;align-items:center;gap:10px;margin-bottom:10px}
-.unknown-cod{font-family:var(--mono);font-size:12px;background:var(--purple-bg);color:var(--purple-text);padding:3px 8px;border-radius:4px}
-.unknown-label{font-size:13px;font-weight:500}
-.unknown-qty{font-size:12px;color:var(--text-secondary)}
-.unknown-options{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.opt-card{border:1.5px solid var(--border);border-radius:var(--radius);padding:10px 12px;cursor:pointer;transition:all 0.12s;font-size:13px}
-.opt-card:hover{border-color:var(--blue);background:var(--blue-bg)}
-.opt-card.selected{border-color:var(--orange);background:var(--blue-bg)}
-.opt-card.selected-green{border-color:var(--green);background:var(--green-bg)}
-.opt-title{font-weight:500;margin-bottom:3px;font-size:13px}
-.opt-sub{font-size:12px;color:var(--text-secondary)}
-.match-list{margin-top:8px;display:flex;flex-direction:column;gap:6px}
-.match-item{display:flex;align-items:center;gap:8px;padding:7px 10px;border:1px solid var(--border);border-radius:var(--radius);cursor:pointer;font-size:13px;transition:all 0.12s}
-.match-item:hover{border-color:var(--blue);background:var(--blue-bg)}
-.match-item.selected{border-color:var(--green);background:var(--green-bg)}
-.match-score{font-size:11px;color:var(--text-hint);margin-left:auto}
-.rename-row{display:flex;gap:8px;align-items:center;margin-top:8px}
-.rename-row input{flex:1}
-.step-label{font-size:11px;text-transform:uppercase;letter-spacing:0.05em;color:var(--text-hint);margin-bottom:6px}
-
-/* Base de datos tab */
-.db-toolbar{display:flex;gap:8px;margin-bottom:1rem;flex-wrap:wrap}
-.db-toolbar input{flex:1;min-width:160px}
-
-/* Modal */
-.modal-backdrop{display:none;position:fixed;inset:0;background:rgba(0,0,0,0.4);z-index:200;align-items:center;justify-content:center}
-.modal-box{background:var(--bg-secondary);border-radius:16px;padding:1.5rem;width:460px;max-width:92vw;border:1px solid var(--border);max-height:90vh;overflow-y:auto}
-.modal-title{font-size:16px;font-weight:500;margin-bottom:1.25rem}
-.form-grid{display:grid;gap:10px}
-.form-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.form-group label{font-size:12px;color:var(--text-secondary);display:block;margin-bottom:5px}
-.form-group input,.form-group select{width:100%}
-.modal-footer{display:flex;gap:8px;justify-content:flex-end;margin-top:1.25rem}
-
-/* Footer */
-.app-footer{text-align:center;margin-top:3rem;padding-top:1.5rem;border-top:1px solid var(--border);font-size:11px;color:var(--text-hint)}
-
-/* BD search in unknown wizard */
-.bd-search-box{position:relative;margin-top:8px}
-.bd-search-box input{width:100%;padding:8px 10px 8px 32px;font-size:13px;border:1px solid var(--border);border-radius:var(--radius);font-family:var(--font);outline:none}
-.bd-search-box input:focus{border-color:var(--blue);box-shadow:0 0 0 3px rgba(232,104,10,0.15)}
-.bd-search-box .ti-search{position:absolute;left:9px;top:50%;transform:translateY(-50%);color:var(--text-secondary);font-size:14px;pointer-events:none}
-.bd-search-results{max-height:180px;overflow-y:auto;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg);margin-top:4px;display:none}
-.bd-search-results.open{display:block}
-.bd-result-item{padding:8px 12px;cursor:pointer;font-size:13px;display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--border)}
-.bd-result-item:last-child{border-bottom:none}
-.bd-result-item:hover{background:var(--blue-bg)}
-.bd-result-item.selected{background:var(--green-bg)}
-.bd-result-cod{font-family:var(--mono);font-size:11px;color:var(--text-secondary);flex-shrink:0;width:90px}
-.bd-selected-chip{display:none;align-items:center;gap:8px;margin-top:6px;background:var(--green-bg);border:1px solid #2A5010;border-radius:var(--radius);padding:6px 10px;font-size:13px}
-.bd-selected-chip.visible{display:flex}
-.bd-selected-chip button{padding:2px 6px;font-size:11px;background:none;border:none;color:var(--green-text);cursor:pointer;margin-left:auto}
-
-::-webkit-scrollbar{width:6px;height:6px}
-::-webkit-scrollbar-track{background:transparent}
-::-webkit-scrollbar-thumb{background:var(--border-med);border-radius:99px}
-
-/* Snapshot panel */
-.snapshot-panel{background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-lg);padding:1.25rem;margin-bottom:1rem}
-.snapshot-item{display:flex;align-items:center;gap:10px;padding:9px 10px;border-bottom:1px solid var(--border);font-size:13px}
-.snapshot-item:last-child{border-bottom:none}
-.snapshot-date{font-family:var(--mono);font-size:11px;color:var(--text-secondary);flex-shrink:0;width:130px}
-.snapshot-desc{flex:1}
-.snapshot-restore{padding:4px 10px;font-size:11px}
-
-/* Alta rotación badge */
-.badge-hot{background:#2E1C08;color:#F5933A;border:1px solid #7A3A08}
-.hot-toggle{cursor:pointer;font-size:16px;line-height:1;background:none;border:none;padding:2px 4px;border-radius:4px;opacity:0.5;transition:opacity 0.15s}
-.hot-toggle.active{opacity:1}
-.hot-toggle:hover{opacity:0.9}
-
-/* Proveedor tag */
-.prov-tag{background:var(--teal-bg);color:var(--teal-text);padding:2px 8px;border-radius:99px;font-size:11px;white-space:nowrap}
-
-/* Dashboard tabs */
-.dash-tabs{display:flex;gap:6px;margin-bottom:1rem}
-.dash-tab{padding:5px 14px;font-size:12px;border-radius:99px;cursor:pointer;border:1px solid var(--border);background:var(--bg);color:var(--text-secondary)}
-.dash-tab.active{background:var(--orange);color:#fff;border-color:transparent}
-
-/* Auth screen */
-#auth-screen{display:flex;position:fixed;inset:0;background:var(--bg-tertiary);z-index:999;align-items:center;justify-content:center;flex-direction:column;gap:0}
-.auth-card{background:var(--bg-secondary);border:1px solid var(--border);border-radius:20px;padding:3rem 2.5rem;text-align:center;max-width:400px;width:90%;box-shadow:0 8px 40px rgba(0,0,0,0.5)}
-.auth-logo{font-size:28px;font-weight:500;color:var(--blue);margin-bottom:4px}
-.auth-sub{font-size:13px;color:var(--text-secondary);margin-bottom:2rem}
-.auth-desc{font-size:13px;color:var(--text-secondary);margin-bottom:2rem;line-height:1.6}
-#login-btn{width:100%;justify-content:center;padding:12px 20px;font-size:14px;border-radius:10px;gap:10px}
-#login-btn .ti{font-size:18px}
-#app-content{display:none}
-
-/* Sync status */
-.sync-status{font-size:11px;padding:4px 10px;border-radius:99px;font-family:var(--mono);transition:all 0.2s}
-.sync-ok{background:var(--green-bg);color:var(--green-text)}
-.sync-loading{background:var(--blue-bg);color:var(--blue-text)}
-.sync-error{background:var(--red-bg);color:var(--red-text)}
-
-/* User chip */
-.user-chip{display:flex;align-items:center;gap:8px;background:var(--bg);border:1px solid var(--border);border-radius:99px;padding:5px 12px 5px 6px;font-size:13px}
-.user-avatar{width:26px;height:26px;border-radius:50%;object-fit:cover}
-.user-signout{font-size:11px;color:var(--text-secondary);cursor:pointer;text-decoration:underline;margin-left:4px}
-.user-signout:hover{color:var(--red)}
-
-/* ═══════════════════════════════════════════════════════════
-   RESPONSIVE — Tablets y móviles
-   Breakpoints:
-     ≤ 768px  → tablet portrait / móvil grande
-     ≤ 480px  → móvil estándar
-   ═══════════════════════════════════════════════════════════ */
-
-@media (max-width: 768px) {
-
-  /* ── Shell y tipografía base ────────────────────────────── */
-  .app-shell { padding: 1rem 0.75rem 6rem; }
-  body { font-size: 14px; }
-
-  /* ── Header ─────────────────────────────────────────────── */
-  .app-header {
-    flex-direction: column;
-    gap: 10px;
-    margin-bottom: 1.25rem;
-  }
-  .header-actions {
-    width: 100%;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .brand-row { gap: 6px; }
-  .app-title, .brand-name { font-size: 18px; }
-
-  /* ── Nav: scroll horizontal en móvil ───────────────────── */
-  .nav {
-    overflow-x: auto;
-    overflow-y: hidden;
-    flex-wrap: nowrap;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
-    border-radius: var(--radius);
-    margin-bottom: 1.25rem;
-  }
-  .nav::-webkit-scrollbar { display: none; }
-  .nav-btn {
-    flex-shrink: 0;
-    flex: none;
-    padding: 10px 12px;
-    font-size: 12px;
-    white-space: nowrap;
-    min-width: 80px;
-  }
-  /* Ocultar texto de nav en móvil muy pequeño, solo íconos */
-  @media (max-width: 480px) {
-    .nav-btn .ti { font-size: 16px; }
-    .nav-btn { padding: 10px 10px; min-width: 46px; }
-  }
-
-  /* ── Métricas: 2 columnas en tablet, 2 en móvil ────────── */
-  .metric-grid {
-    grid-template-columns: repeat(2, 1fr);
-    gap: 8px;
-    margin-bottom: 1rem;
-  }
-  .metric { padding: 0.75rem 0.9rem; }
-  .metric-value { font-size: 22px; }
-  .metric-value.sm { font-size: 13px; }
-
-  /* ── Cards ──────────────────────────────────────────────── */
-  .card { padding: 1rem; margin-bottom: 0.75rem; }
-  .card-title { margin-bottom: 0.75rem; }
-
-  /* ── Two-col: siempre 1 columna ─────────────────────────── */
-  .two-col { grid-template-columns: 1fr; gap: 0.75rem; }
-
-  /* ── Tablas: scroll horizontal, celdas más compactas ────── */
-  .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-  th, td { padding: 7px 8px; font-size: 12px; }
-  th { font-size: 10px; }
-
-  /* ── Barra de búsqueda: columna en móvil ───────────────── */
-  .search-row {
-    flex-direction: column;
-    gap: 6px;
-  }
-  .search-row input,
-  .search-row select,
-  .search-row button { width: 100%; justify-content: center; }
-
-  /* ── Botones de exportar en Inventario ──────────────────── */
-  .search-row button { font-size: 12px; padding: 8px 12px; }
-
-  /* ── DB toolbar ─────────────────────────────────────────── */
-  .db-toolbar { flex-direction: column; gap: 6px; }
-  .db-toolbar input,
-  .db-toolbar button { width: 100%; justify-content: center; }
-
-  /* ── Formulario mapper de importación ───────────────────── */
-  .mapper-grid { grid-template-columns: 1fr; }
-
-  /* ── Unknown wizard: opciones en columna ────────────────── */
-  .unknown-options { grid-template-columns: 1fr; }
-  .unknown-header { flex-wrap: wrap; gap: 6px; }
-
-  /* ── Missing row: más compacta ──────────────────────────── */
-  .missing-row { flex-wrap: wrap; gap: 6px; }
-  .missing-cod { width: 90px; }
-  .missing-stock { width: auto; }
-
-  /* ── Modal: pantalla completa en móvil ──────────────────── */
-  .modal-backdrop { align-items: flex-end; }
-  .modal-box {
-    width: 100%;
-    max-width: 100%;
-    border-radius: 20px 20px 0 0;
-    padding: 1.5rem 1rem 2rem;
-    max-height: 92vh;
-  }
-  .form-row { grid-template-columns: 1fr; }
-  .modal-footer { flex-direction: column; }
-  .modal-footer button { width: 100%; justify-content: center; }
-
-  /* ── Dashboard: filtro de período en columna ────────────── */
-  #view-dashboard > div:first-child {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 6px;
-  }
-  .dash-tabs { flex-wrap: wrap; gap: 4px; margin-bottom: 0; }
-  .dash-tab { padding: 5px 10px; font-size: 11px; }
-
-  /* ── Filtro custom: columna ─────────────────────────────── */
-  #filtro-custom-inputs {
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  #filtro-desde, #filtro-hasta { width: 130px; }
-
-  /* ── Barras del dashboard: label más corto ──────────────── */
-  .bar-label { width: 100px; font-size: 11px; }
-  .bar-val { font-size: 11px; width: 30px; }
-
-  /* ── Snapshot items: columna en móvil ───────────────────── */
-  .snapshot-item { flex-wrap: wrap; gap: 6px; }
-  .snapshot-date { width: auto; }
-  .snapshot-restore { margin-left: auto; }
-
-  /* ── User chip: compacto ────────────────────────────────── */
-  .user-chip { padding: 4px 8px 4px 4px; font-size: 12px; }
-  .user-avatar { width: 22px; height: 22px; }
-  #user-name { max-width: 100px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-  /* ── Sync status ────────────────────────────────────────── */
-  .sync-status { font-size: 10px; padding: 3px 7px; }
-
-  /* ── Firebase warning banner ────────────────────────────── */
-  .firebase-banner { font-size: 12px; padding: 10px 12px; }
-
-  /* ── Diagnóstico InventoryService ───────────────────────── */
-  #inventory-diagnostic > div:last-child > div { padding: 8px 10px; }
-}
-
-@media (max-width: 480px) {
-
-  /* ── Shell ──────────────────────────────────────────────── */
-  .app-shell { padding: 0.75rem 0.5rem 5rem; }
-
-  /* ── Nav: solo íconos ───────────────────────────────────── */
-  .nav-btn span:not(.ti) { display: none; }
-  .nav-btn { min-width: 40px; padding: 10px 6px; }
-
-  /* ── Métricas: 2 columnas compactas ─────────────────────── */
-  .metric { padding: 0.6rem 0.75rem; }
-  .metric-value { font-size: 20px; }
-  .metric-label { font-size: 10px; }
-
-  /* ── Cards más compactas ────────────────────────────────── */
-  .card { padding: 0.75rem; }
-
-  /* ── Cabecera de tabla muy estrecha ─────────────────────── */
-  th { font-size: 9px; padding: 6px 6px; }
-  td { font-size: 11px; padding: 6px 6px; }
-
-  /* ── BD table: ocultar columnas menos críticas ──────────── */
-  /* Oculta "Vendido" y "Stock inicial" — queda Código/Nombre/Disponible/Estado */
-  #bd-tbody tr td:nth-child(4),
-  #bd-tbody tr td:nth-child(5),
-  #bd-tbody thead,
-  table thead tr th:nth-child(4),
-  table thead tr th:nth-child(5) { display: none; }
-
-  /* ── Bar chart: label aun más corto ─────────────────────── */
-  .bar-label { width: 80px; }
-
-  /* ── Botones de acción: solo ícono en tablas ────────────── */
-  .btn-icon .ti { font-size: 14px; }
-
-  /* ── Upload zone más compacta ───────────────────────────── */
-  .upload-zone { padding: 1.5rem 0.75rem; }
-  .upload-zone .ti { font-size: 24px; }
-
-  /* ── Alerts ─────────────────────────────────────────────── */
-  .alert { font-size: 12px; padding: 8px 10px; }
-
-  /* ── Badges: un poco más pequeños ──────────────────────── */
-  .badge { font-size: 10px; padding: 2px 7px; }
-  .prov-tag { font-size: 10px; }
-
-  /* ── Compras: formulario simplificado ───────────────────── */
-  #compra-items-tbody td:nth-child(4),
-  #compra-items-tbody td:nth-child(5) { display: none; }
-}
-
-/* ── Tablet landscape (768–1024px): ajustes suaves ─────────── */
-@media (min-width: 769px) and (max-width: 1024px) {
-  .app-shell { padding: 1.5rem 1.25rem 4rem; }
-  .metric-grid { grid-template-columns: repeat(3, 1fr); }
-  .nav-btn { font-size: 12px; padding: 10px 8px; }
-  .bar-label { width: 120px; }
-}
-
-
-/* Ajuste modo botones */
-.ajuste-modo-btn{padding:7px 14px;font-size:12px;border-radius:var(--radius);border:1px solid var(--border);background:var(--bg);color:var(--text-secondary);cursor:pointer;display:flex;align-items:center;gap:6px;transition:all .15s}
-.ajuste-modo-btn.active{background:var(--orange);color:#fff;border-color:transparent}
-.ajuste-modo-btn:hover:not(.active){background:var(--bg-secondary)}
-</style>
-</head>
-<body>
-
-<!-- AUTH SCREEN -->
-<div id="auth-screen">
-  <div class="auth-card">
-    <div class="auth-logo">TodoPuros<sup style="font-size:10px">®</sup></div>
-    <div class="auth-sub">Gestión de Stock</div>
-    <div class="auth-desc">El acceso está restringido al equipo de TodoPuros.<br>Ingresá con tu cuenta de Google autorizada.</div>
-    <button id="login-btn" class="primary" onclick="signInWithGoogle()">
-      <i class="ti ti-brand-google"></i> Ingresar con Google
-    </button>
-  </div>
-</div>
-
-<!-- APP -->
-<div id="app-content">
-<div class="app-shell">
-
-<!-- HEADER -->
-<div class="app-header">
-  <div>
-    <div class="brand-row">
-      <span class="app-title">Gestión de Stock</span>
-      <span class="brand-name">TodoPuros<span class="brand-reg">®</span></span>
-    </div>
-    <div class="app-sub">Control de inventario por ventas semanales</div>
-  </div>
-  <div class="header-actions">
-    <button id="sandbox-toggle" onclick="toggleSandboxUI()" title="Cambiar entre Producción y Sandbox"
-      style="font-size:11px;padding:5px 10px;border-radius:99px"></button>
-    <span id="sync-status" class="sync-status sync-loading">Cargando…</span>
-    <div class="user-chip">
-      <img id="user-avatar" class="user-avatar" src="" style="display:none" alt="">
-      <span id="user-name" style="font-size:13px"></span>
-      <span class="user-signout" onclick="signOutUser()">salir</span>
-    </div>
-    <button onclick="showAddArticle()"><i class="ti ti-plus"></i> Nuevo artículo</button>
-  </div>
-</div>
-<div id="sandbox-banner" style="display:none;background:#3a2a00;border:1px solid var(--orange);color:var(--orange);
-  text-align:center;padding:6px;font-size:12px;font-weight:600;border-radius:var(--radius);margin-bottom:12px;
-  letter-spacing:.03em">
-  ⚠ MODO SANDBOX ACTIVO — Los datos NO afectan producción
-</div>
-
-<!-- NAV -->
-<nav class="nav">
-  <button class="nav-btn active" onclick="switchView('dashboard')"><i class="ti ti-chart-bar"></i><span>Dashboard</span></button>
-  <button class="nav-btn" onclick="switchView('basedatos')"><i class="ti ti-database"></i><span>Base de datos</span></button>
-  <button class="nav-btn" onclick="switchView('inventario')"><i class="ti ti-packages"></i><span>Inventario</span></button>
-  <button class="nav-btn" onclick="switchView('importar')"><i class="ti ti-upload"></i><span>Importar</span></button>
-  <button class="nav-btn" onclick="switchView('compras')"><i class="ti ti-shopping-cart"></i><span>Compras</span></button>
-  <button class="nav-btn" onclick="switchView('historial')"><i class="ti ti-history"></i><span>Historial</span></button>
-  <button class="nav-btn" onclick="switchView('snapshots')"><i class="ti ti-device-floppy"></i><span>Versiones</span></button>
-  <button class="nav-btn" onclick="switchView('ajustes')"><i class="ti ti-scale"></i><span>Ajustes</span></button>
-  <button class="nav-btn" onclick="switchView('kardex')"><i class="ti ti-list-details"></i><span>Kardex</span></button>
-  <button class="nav-btn" onclick="switchView('diagnostico')"><i class="ti ti-stethoscope"></i><span>Diagnóstico</span></button>
-</nav>
-
-<!-- DASHBOARD -->
-<div id="view-dashboard" class="view active">
-
-  <!-- Selector de período de análisis -->
-  <div style="display:flex;align-items:center;gap:8px;margin-bottom:1rem;flex-wrap:wrap">
-    <span style="font-size:12px;color:var(--text-secondary)">Período de análisis:</span>
-    <div class="dash-tabs" style="margin-bottom:0">
-      <div class="dash-tab active" id="filtro-30d" onclick="cambiarFiltroVentas('30d',this)">Últimos 30 días</div>
-      <div class="dash-tab" id="filtro-90d" onclick="cambiarFiltroVentas('90d',this)">Últimos 90 días</div>
-      <div class="dash-tab" id="filtro-custom" onclick="mostrarFiltroCustom(this)">Personalizado</div>
-    </div>
-    <div id="filtro-custom-inputs" style="display:none;align-items:center;gap:6px;font-size:12px">
-      <input type="text" id="filtro-desde" placeholder="dd/mm/aaaa" style="width:100px;font-size:12px;padding:4px 8px">
-      <span style="color:var(--text-secondary)">hasta</span>
-      <input type="text" id="filtro-hasta" placeholder="dd/mm/aaaa" style="width:100px;font-size:12px;padding:4px 8px">
-      <button onclick="aplicarFiltroCustom()" style="padding:4px 10px;font-size:12px"><i class="ti ti-check"></i></button>
-    </div>
-    <span id="ventas-en-memoria" style="font-size:11px;color:var(--text-hint);margin-left:4px"></span>
-  </div>
-
-  <div class="metric-grid">
-    <div class="metric"><div class="metric-label">Artículos en BD</div><div class="metric-value blue" id="m-total">0</div></div>
-    <div class="metric"><div class="metric-label">Ventas netas (FAC-NCV)</div><div class="metric-value" id="m-ventas">0</div></div>
-    <div class="metric"><div class="metric-label">Stock bajo / sin stock</div><div class="metric-value red" id="m-low">0</div></div>
-    <div class="metric"><div class="metric-label">Sin movimiento</div><div class="metric-value amber" id="m-missing">0</div></div>
-    <div class="metric"><div class="metric-label">Última importación</div><div class="metric-value sm" id="m-fecha">—</div></div>
-    <div class="metric"><div class="metric-label">Compras este mes</div><div class="metric-value" id="m-compras" style="color:var(--teal-text)">0</div></div>
-  </div>
-  <div id="alert-low" class="alert alert-amber"><i class="ti ti-alert-triangle"></i><span id="alert-low-text"></span></div>
-  <div id="alert-missing" class="alert alert-blue"><i class="ti ti-info-circle"></i><span id="alert-missing-text"></span></div>
-  <div class="two-col">
-    <div class="card">
-      <div class="card-title" id="top-chart-title">Top artículos vendidos</div>
-      <div id="top-chart"><div class="empty"><i class="ti ti-chart-bar-off"></i>Importá ventas para ver datos</div></div>
-    </div>
-    <div class="card">
-      <div class="card-title">Estado del inventario</div>
-      <div id="stock-status"><div class="empty" style="padding:1.5rem"><i class="ti ti-packages"></i>Sin datos aún</div></div>
-    </div>
-  </div>
-
-  <!-- Movimientos por proveedor / cliente -->
-  <div class="card">
-    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1rem">
-      <div class="card-title" id="mov-title" style="margin-bottom:0">Top movimientos</div>
-      <div class="dash-tabs">
-        <div class="dash-tab active" onclick="switchMovTab('proveedor',this)">Por proveedor</div>
-        <div class="dash-tab" onclick="switchMovTab('cliente',this)">Por cliente</div>
-      </div>
-    </div>
-    <div id="mov-proveedor"><div class="empty" style="padding:1rem"><i class="ti ti-building-store"></i>Agregá proveedores a los artículos para ver este gráfico</div></div>
-    <div id="mov-cliente" style="display:none"><div class="empty" style="padding:1rem"><i class="ti ti-users"></i>Importá ventas para ver datos por cliente</div></div>
-  </div>
-
-  <!-- Stock crítico por proveedor -->
-  <div class="card">
-    <div class="card-title">Stock crítico por proveedor</div>
-    <div id="critical-proveedor"><div class="empty" style="padding:1rem"><i class="ti ti-mood-happy"></i>Sin alertas por proveedor</div></div>
-  </div>
-
-  <!-- Stock crítico alta rotación -->
-  <div class="card">
-    <div class="card-title">Stock crítico — artículos de alta rotación <span style="font-size:11px;color:var(--text-hint);font-weight:400">(top 20% más vendidos del mes)</span></div>
-    <div id="critical-hot"><div class="empty" style="padding:1rem"><i class="ti ti-flame-off"></i>Sin datos de rotación aún</div></div>
-  </div>
-
-  <div class="card">
-    <div class="card-title">Artículos con alerta de stock</div>
-    <div id="low-stock-table"><div class="empty" style="padding:1.5rem"><i class="ti ti-mood-happy"></i>Todo en orden</div></div>
-  </div>
-  <div class="card" id="missing-dash-card" style="display:none">
-    <div class="card-title" style="color:var(--amber-text)">Sin movimiento en última importación</div>
-    <div id="missing-dash-list"></div>
-  </div>
-</div>
-
-<!-- BASE DE DATOS -->
-<div id="view-basedatos" class="view">
-  <div class="card">
-    <div class="card-title">Base de datos de artículos</div>
-    <p style="font-size:13px;color:var(--text-secondary);margin-bottom:1rem">
-      Acá cargás el catálogo completo: código, nombre y stock inicial de cada artículo.
-      Esta base se usa para validar las ventas al importar el Excel semanal.
-    </p>
-    <div style="display:flex;gap:8px;flex-wrap:wrap">
-      <button onclick="showImportBD()"><i class="ti ti-file-import"></i> Importar desde Excel</button>
-      <button onclick="showAddArticle()"><i class="ti ti-plus"></i> Agregar artículo</button>
-      <button onclick="exportBD()" style="margin-left:auto"><i class="ti ti-download"></i> Exportar BD</button>
-    </div>
-  </div>
-
-  <!-- Import BD section -->
-  <div id="bd-import-section" style="display:none">
-    <div class="card" style="border-color:var(--orange);background:var(--blue-bg)">
-      <div class="card-title" style="color:var(--blue-text)">Importar base de datos desde Excel</div>
-      <p style="font-size:13px;color:var(--blue-text);margin-bottom:1rem">El archivo debe tener columnas de código, nombre y cantidad/stock inicial.</p>
-      <label for="bd-file">
-        <div class="upload-zone">
-          <i class="ti ti-table-import"></i>
-          <p><strong>Seleccioná el archivo de base de datos</strong></p>
-          <p style="font-size:12px;margin-top:4px">.xlsx, .xls o .csv</p>
-        </div>
-      </label>
-      <input type="file" id="bd-file" accept=".xlsx,.xls,.csv" onchange="handleBDFile(event)">
-      <div id="bd-preview" style="display:none;margin-top:1rem">
-        <div style="font-size:12px;font-weight:500;color:var(--text-secondary);text-transform:uppercase;letter-spacing:0.04em;margin-bottom:8px">Vista previa</div>
-        <div class="table-wrap"><table id="bd-preview-table"></table></div>
-        <div class="mapper-grid" id="bd-mapper" style="margin-top:1rem"></div>
-        <div style="display:flex;gap:8px;margin-top:1rem">
-          <button class="primary" onclick="confirmBDImport()"><i class="ti ti-check"></i> Confirmar carga</button>
-          <button onclick="cancelBDImport()"><i class="ti ti-x"></i> Cancelar</button>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <div class="search-row">
-    <input type="text" id="bd-search" placeholder="Buscar artículo..." oninput="renderBDTable()">
-  </div>
-  <div class="card table-wrap">
-    <table>
-      <thead><tr>
-        <th>Código</th><th>Nombre</th><th>Proveedor</th>
-        <th style="text-align:right">Stock inicial</th>
-        <th style="text-align:right">Vendido</th>
-        <th style="text-align:right">Disponible</th>
-        <th style="text-align:right">Umbral mín.</th>
-        <th style="text-align:center">🔥</th>
-        <th>Último movimiento</th>
-        <th style="text-align:center">Acciones</th>
-      </tr></thead>
-      <tbody id="bd-tbody"><tr><td colspan="10"><div class="empty"><i class="ti ti-database-off"></i>La base de datos está vacía. Importá un Excel o agregá artículos manualmente.</div></td></tr></tbody>
-    </table>
-  </div>
-</div>
-
-<!-- INVENTARIO -->
-<div id="view-inventario" class="view">
-  <div class="search-row">
-    <input type="text" id="search-input" placeholder="Buscar por código o nombre..." oninput="renderInventarioTable()">
-    <select id="filter-estado" onchange="renderInventarioTable()">
-      <option value="">Todos los estados</option>
-      <option value="ok">Con stock</option>
-      <option value="low">Stock bajo</option>
-      <option value="out">Sin stock</option>
-    </select>
-    <select id="filter-ultimos" onchange="renderInventarioTable()" title="Filtrar art&iacute;culos incluidos en la &uacute;ltima carga">
-      <option value="">Todas las cargas</option>
-      <option value="last">&Uacute;ltimos movimientos</option>
-    </select>
-    <button onclick="exportInventarioCompleto()" title="Exportar inventario completo a Excel"><i class="ti ti-table-export"></i> Exportar completo</button>
-    <button onclick="exportStockAlertas()" title="Exportar solo artículos con stock bajo o sin stock" style="color:var(--red-text);border-color:#6A1010;background:var(--red-bg)"><i class="ti ti-alert-triangle"></i> Exportar alertas</button>
-  </div>
-  <div class="card table-wrap">
-    <table>
-      <thead><tr>
-        <th>Código</th><th>Nombre</th><th>Proveedor</th>
-        <th style="text-align:right">Stock inicial</th>
-        <th style="text-align:right">Vendido</th>
-        <th style="text-align:right">Disponible</th>
-        <th>Estado</th>
-        <th style="text-align:right">Umbral mín.</th>
-        <th>Último movimiento</th>
-      </tr></thead>
-      <tbody id="inventario-tbody"><tr><td colspan="9"><div class="empty"><i class="ti ti-database-off"></i>Cargá la base de datos e importá ventas para ver el inventario</div></td></tr></tbody>
-    </table>
-  </div>
-</div>
-
-<!-- IMPORTAR VENTAS -->
-<div id="view-importar" class="view">
-  <div class="card">
-    <div class="card-title">Formato esperado del Excel de ventas</div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
-      <span class="tag">codigo_articulo</span><span class="tag">nombre_articulo</span><span class="tag">factura_nota</span><span class="tag">valor</span>
-      <span style="font-size:12px;color:var(--text-secondary);align-self:center">+ columnas extras ignoradas</span>
-    </div>
-    <p style="font-size:13px;color:var(--text-secondary)">Cada fila = una venta. Si un código del Excel <strong>no existe en la base de datos</strong>, el sistema te pedirá decidir qué hacer antes de importar.</p>
-  </div>
-
-  <div class="card">
-    <div class="card-title">Subir archivo de ventas (.xlsx / .xls / .csv)</div>
-    <label for="excel-file">
-      <div class="upload-zone">
-        <i class="ti ti-file-spreadsheet"></i>
-        <p><strong>Hacé clic para elegir</strong> o arrastrá el archivo acá</p>
-        <p style="margin-top:6px;font-size:12px">Exportación semanal de ventas</p>
-      </div>
-    </label>
-    <input type="file" id="excel-file" accept=".xlsx,.xls,.csv" onchange="handleSalesFile(event)">
-  </div>
-
-  <div id="preview-section" style="display:none">
-    <div class="card">
-      <div class="card-title">Vista previa — primeras 5 filas</div>
-      <div class="table-wrap"><table id="preview-table"></table></div>
-    </div>
-    <div class="card">
-      <div class="card-title">Mapeo de columnas</div>
-      <div class="mapper-grid" id="mapper-fields"></div>
-      <div style="margin-top:1.25rem;display:flex;gap:8px">
-        <button class="primary" onclick="analyzeImport()"><i class="ti ti-search"></i> Analizar importación</button>
-        <button onclick="cancelImport()"><i class="ti ti-x"></i> Cancelar</button>
-      </div>
-    </div>
-
-    <!-- UNKNOWN ARTICLES WIZARD -->
-    <div id="unknown-wizard" style="display:none">
-      <div class="unknown-panel">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
-          <div style="font-size:14px;font-weight:500;color:var(--purple-text);display:flex;align-items:center;gap:8px">
-            <i class="ti ti-alert-circle"></i>
-            <span id="unknown-title">Artículos no reconocidos</span>
-          </div>
-          <span style="font-size:12px;color:var(--text-secondary)" id="unknown-progress-label"></span>
-        </div>
-        <p style="font-size:13px;color:var(--purple-text);margin-bottom:14px">
-          Los siguientes artículos del Excel <strong>no existen en la base de datos</strong>. Revisá uno por uno antes de continuar.
-        </p>
-        <div id="unknown-items-container"></div>
-      </div>
-      <div style="display:flex;gap:8px;margin-top:8px">
-        <button class="primary" id="btn-continue-import" onclick="proceedToMissing()"><i class="ti ti-arrow-right"></i> Continuar</button>
-        <button onclick="cancelImport()"><i class="ti ti-x"></i> Cancelar</button>
-      </div>
-    </div>
-
-    <!-- MISSING (in BD but not in sales) -->
-    <div id="missing-review" style="display:none">
-      <div class="missing-panel">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-          <div class="missing-panel-title"><i class="ti ti-alert-triangle"></i><span id="missing-count-label"></span></div>
-          <div style="display:flex;gap:6px">
-            <select id="bulk-action" style="font-size:12px;padding:5px 8px">
-              <option value="">Acción masiva...</option>
-              <option value="ignorar">Ignorar todos</option>
-              <option value="cero">Poner stock en 0</option>
-              <option value="mantener">Mantener sin cambios</option>
-              <option value="eliminar">Eliminar del inventario</option>
-            </select>
-            <button class="btn-sm" onclick="applyBulkAction()"><i class="ti ti-check"></i> Aplicar</button>
-          </div>
-        </div>
-        <p style="font-size:12px;color:var(--purple-text);margin-bottom:12px">Artículos en la base de datos que <strong>no aparecieron en el Excel</strong> esta semana.</p>
-        <div id="missing-rows-list"></div>
-      </div>
-      <div style="display:flex;gap:8px">
-        <button class="primary" onclick="confirmImport()"><i class="ti ti-check"></i> Confirmar importación</button>
-        <button onclick="cancelImport()"><i class="ti ti-x"></i> Cancelar</button>
-      </div>
-    </div>
-  </div>
-</div>
-
-<!-- HISTORIAL -->
-<div id="view-historial" class="view">
-  <div class="card">
-    <div class="card-title">Importaciones realizadas</div>
-    <div id="import-log-list"><div class="empty"><i class="ti ti-history"></i>Aún no se realizaron importaciones</div></div>
-  </div>
-  <div class="card">
-    <div class="card-title">Ventas importadas por semana</div>
-    <div style="position:relative;height:240px"><canvas id="weeklyCanvas"></canvas></div>
-  </div>
-  <!-- Ventas individuales con editar/eliminar -->
-  <div class="card">
-    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:1rem">
-      <div class="card-title" style="margin-bottom:0">Ventas individuales</div>
-      <input type="text" id="historial-venta-filtro" placeholder="Filtrar por artículo, cliente…"
-        oninput="renderVentasIndividuales()" style="font-size:12px;padding:5px 10px;width:200px">
-    </div>
-    <div id="ventas-individuales-list"><div class="empty"><i class="ti ti-receipt"></i>Sin ventas en el período actual</div></div>
-  </div>
-</div>
-
-<!-- COMPRAS -->
-<div id="view-compras" class="view">
-  <div class="card">
-    <div class="card-title">Nueva factura de compra</div>
-    <p style="font-size:13px;color:var(--text-secondary);margin-bottom:1rem">
-      Registrá una compra a proveedor. El stock de cada artículo se incrementará al confirmar.
-    </p>
-    <div class="form-grid" style="margin-bottom:1rem">
-      <div class="form-row">
-        <div class="form-group">
-          <label>Proveedor</label>
-          <div style="position:relative">
-            <input type="text" id="compra-proveedor" placeholder="Escribí el nombre del proveedor..." style="width:100%" oninput="filtrarArticulosPorProveedor()" autocomplete="off">
-            <div id="compra-prov-suggestions" style="display:none;position:absolute;top:100%;left:0;right:0;z-index:60;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);max-height:160px;overflow-y:auto;margin-top:2px"></div>
-          </div>
-        </div>
-        <div class="form-group">
-          <label>N° de factura <span style="color:var(--text-hint);font-weight:400">(opcional)</span></label>
-          <input type="text" id="compra-nro-factura" placeholder="ej: 0001-00012345">
-        </div>
-      </div>
-      <div class="form-group">
-        <label>Fecha</label>
-        <input type="text" id="compra-fecha" placeholder="dd/mm/aaaa">
-      </div>
-    </div>
-
-    <!-- Artículo selector -->
-    <div style="background:var(--bg-secondary);border:1px solid var(--border);border-radius:var(--radius-lg);padding:1rem;margin-bottom:1rem">
-      <div class="card-title" style="margin-bottom:.75rem">Agregar artículo a la factura</div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
-        <div class="form-group" style="flex:2;min-width:200px">
-          <label>Artículo</label>
-          <div style="position:relative">
-            <input type="text" id="compra-art-search" placeholder="Buscar por código o nombre..." oninput="buscarArticuloCompra()" onfocus="buscarArticuloCompra()" autocomplete="off" style="width:100%">
-            <div id="compra-art-results" style="display:none;position:absolute;top:100%;left:0;right:0;z-index:50;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);max-height:200px;overflow-y:auto;margin-top:2px"></div>
-          </div>
-          <div id="compra-art-selected" style="display:none;margin-top:4px;font-size:12px;padding:4px 8px;background:var(--green-bg);border-radius:var(--radius);color:var(--green-text)"></div>
-        </div>
-        <div class="form-group" style="width:110px">
-          <label>Cantidad</label>
-          <input type="number" id="compra-art-cant" min="1" value="1" style="width:100%">
-        </div>
-        <div class="form-group" style="width:130px">
-          <label>Precio unitario</label>
-          <input type="number" id="compra-art-precio" min="0" value="0" style="width:100%">
-        </div>
-        <button onclick="agregarItemCompra()" style="align-self:flex-end;margin-bottom:1px"><i class="ti ti-plus"></i> Agregar</button>
-      </div>
-    </div>
-
-    <!-- Items de la factura -->
-    <div id="compra-items-container" style="display:none;margin-bottom:1rem">
-      <div class="card-title">Artículos en esta factura</div>
-      <div class="table-wrap">
-        <table>
-          <thead><tr>
-            <th>Código</th><th>Nombre</th><th>Proveedor art.</th>
-            <th style="text-align:right">Cant.</th>
-            <th style="text-align:right">P. Unit.</th>
-            <th style="text-align:right">Subtotal</th>
-            <th></th>
-          </tr></thead>
-          <tbody id="compra-items-tbody"></tbody>
-          <tfoot>
-            <tr><td colspan="5" style="text-align:right;font-weight:500;font-size:13px">Total:</td>
-            <td style="text-align:right;font-weight:500;font-size:14px;color:var(--blue)" id="compra-total">$0</td>
-            <td></td></tr>
-          </tfoot>
-        </table>
-      </div>
-    </div>
-
-    <div style="display:flex;gap:8px">
-      <button class="primary" onclick="confirmarCompra()"><i class="ti ti-check"></i> Confirmar compra</button>
-      <button onclick="cancelarCompra()"><i class="ti ti-x"></i> Limpiar</button>
-    </div>
-  </div>
-
-  <!-- Historial de compras -->
-  <div class="card">
-    <div class="card-title">Historial de compras</div>
-    <div id="compras-historial-list"><div class="empty"><i class="ti ti-shopping-cart-off"></i>Aún no se registraron compras</div></div>
-  </div>
-</div>
-
-<!-- AJUSTES DE MERCADERÍA -->
-<div id="view-ajustes" class="view">
-
-  <!-- Formulario de nuevo ajuste -->
-  <div class="card">
-    <div class="card-title"><i class="ti ti-scale" style="margin-right:6px"></i>Nuevo ajuste de mercadería</div>
-
-    <!-- Selector de modo -->
-    <div style="display:flex;gap:6px;margin-bottom:1.25rem;flex-wrap:wrap">
-      <button id="ajuste-modo-conteo"  class="ajuste-modo-btn active" onclick="setModoAjuste('conteo')">
-        <i class="ti ti-clipboard-check"></i> Conteo físico
-      </button>
-      <button id="ajuste-modo-ingreso" class="ajuste-modo-btn" onclick="setModoAjuste('ingreso')">
-        <i class="ti ti-arrow-bar-to-down" style="color:var(--green-text)"></i> Ingreso de stock
-      </button>
-      <button id="ajuste-modo-egreso"  class="ajuste-modo-btn" onclick="setModoAjuste('egreso')">
-        <i class="ti ti-arrow-bar-up" style="color:var(--red-text)"></i> Egreso de stock
-      </button>
-    </div>
-    <div id="ajuste-modo-desc" style="font-size:12px;color:var(--text-secondary);margin-bottom:1rem;padding:8px 12px;background:var(--bg-secondary);border-radius:var(--radius)">
-      📋 <strong>Conteo físico:</strong> ingresá el stock real contado. El disponible se actualiza al valor exacto ingresado.
-    </div>
-
-    <div class="form-grid">
-      <div class="form-group">
-        <label>Artículo a ajustar</label>
-        <div style="position:relative">
-          <input type="text" id="ajuste-art-search" placeholder="Buscar por código o nombre…"
-            oninput="buscarArticuloAjuste()" onfocus="buscarArticuloAjuste()" autocomplete="off" style="width:100%">
-          <div id="ajuste-art-results" style="display:none;position:absolute;top:100%;left:0;right:0;z-index:50;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);max-height:220px;overflow-y:auto;margin-top:2px;box-shadow:0 4px 20px rgba(0,0,0,0.3)"></div>
-        </div>
-        <div id="ajuste-art-chip" style="display:none;margin-top:6px;font-size:13px;background:var(--blue-bg);border:1px solid var(--orange);border-radius:var(--radius);padding:8px 12px">
-          <div style="font-weight:500" id="ajuste-art-chip-nombre"></div>
-          <div style="font-size:12px;color:var(--text-secondary);margin-top:2px" id="ajuste-art-chip-info"></div>
-        </div>
-      </div>
-
-      <div class="form-group">
-        <label id="ajuste-cantidad-label">Cantidad contada (stock real)</label>
-        <input type="number" id="ajuste-cantidad" min="0" value="" placeholder="Ingresá la cantidad" style="width:100%" oninput="actualizarDiferencia()">
-        <div id="ajuste-diferencia" style="font-size:12px;margin-top:6px;color:var(--text-secondary);min-height:18px"></div>
-      </div>
-
-      <div class="form-group">
-        <label>Observación <span style="color:var(--red-text);font-size:11px">* obligatoria</span></label>
-        <input type="text" id="ajuste-nota" placeholder="Ej: Control mensual — depósito principal" style="width:100%" maxlength="200">
-      </div>
-    </div>
-
-    <div style="display:flex;gap:8px;margin-top:1rem;flex-wrap:wrap">
-      <button class="primary" onclick="confirmarAjuste()"><i class="ti ti-check"></i> Confirmar ajuste</button>
-      <button onclick="cancelarAjuste()"><i class="ti ti-x"></i> Cancelar</button>
-    </div>
-  </div>
-
-  <!-- Historial de ajustes -->
-  <div class="card">
-    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1rem;flex-wrap:wrap;gap:8px">
-      <div class="card-title" style="margin-bottom:0">Historial de ajustes</div>
-      <div style="display:flex;gap:6px;align-items:center">
-        <input type="text" id="ajuste-filtro" placeholder="Filtrar…" style="font-size:12px;padding:5px 10px;width:160px"
-          oninput="renderAjustesHistorial()">
-      </div>
-    </div>
-    <div id="ajustes-historial-list"><div class="empty"><i class="ti ti-scale"></i>No se registraron ajustes aún</div></div>
-  </div>
-</div>
-
-<!-- MODAL EDITAR AJUSTE -->
-<div id="edit-ajuste-modal" class="modal-backdrop" style="display:none">
-  <div class="modal-box" style="max-width:480px">
-    <div class="modal-title">Editar ajuste</div>
-    <input type="hidden" id="ea-id">
-    <div class="form-grid">
-      <div class="form-group">
-        <label>Artículo</label>
-        <div id="ea-art-info" style="font-size:13px;padding:8px 10px;background:var(--bg-secondary);border-radius:var(--radius);color:var(--text-secondary)"></div>
-      </div>
-      <div class="form-group">
-        <label>Cantidad nueva</label>
-        <input type="number" id="ea-cantidad" min="0" style="width:100%">
-        <div id="ea-diferencia" style="font-size:12px;margin-top:4px;color:var(--text-secondary)"></div>
-      </div>
-      <div class="form-group">
-        <label>Observación</label>
-        <input type="text" id="ea-nota" maxlength="200" style="width:100%">
-      </div>
-    </div>
-    <div class="modal-footer">
-      <button onclick="cerrarEditAjuste()">Cancelar</button>
-      <button class="primary" onclick="guardarEditAjuste()"><i class="ti ti-check"></i> Guardar cambios</button>
-    </div>
-  </div>
-</div>
-
-<!-- SNAPSHOTS -->
-<div id="view-snapshots" class="view">
-
-  <!-- Panel de diagnóstico del inventario -->
-  <div class="card" style="border-color:var(--amber);background:var(--amber-bg)">
-    <div style="display:flex;align-items:center;gap:10px;margin-bottom:1rem">
-      <i class="ti ti-activity" style="font-size:20px;color:var(--amber-text)"></i>
-      <div class="card-title" style="margin-bottom:0;color:var(--amber-text)">Diagnóstico del inventario</div>
-      <button onclick="InventoryService.runDiagnostic()" style="margin-left:auto;font-size:12px;padding:5px 12px">
-        <i class="ti ti-refresh"></i> Actualizar
-      </button>
-    </div>
-    <div id="inventory-diagnostic">
-      <div class="empty" style="padding:1rem"><i class="ti ti-loader-2"></i>Calculando…</div>
-    </div>
-  </div>
-
-  <div class="card">
-    <div class="card-title">Versiones guardadas del stock</div>
-    <p style="font-size:13px;color:var(--text-secondary);margin-bottom:1rem">
-      Antes de cada importación se guarda automáticamente una versión del estado del inventario. Podés restaurar cualquiera si se cargó algo mal. Se guardan las últimas 15 versiones.
-    </p>
-    <button onclick="createManualSnapshot()" style="margin-bottom:1rem"><i class="ti ti-device-floppy"></i> Guardar versión ahora</button>
-    <div id="snapshot-list"><div class="empty"><i class="ti ti-device-floppy"></i>No hay versiones guardadas aún</div></div>
-  </div>
-
-  <!-- Zona peligrosa -->
-  <div class="card" style="border-color:#6A1010;background:var(--red-bg)">
-    <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">
-      <i class="ti ti-alert-octagon" style="font-size:20px;color:var(--red-text);flex-shrink:0"></i>
-      <div class="card-title" style="margin-bottom:0;color:var(--red-text)">Zona peligrosa — Reset completo</div>
-    </div>
-    <p style="font-size:13px;color:var(--red-text);margin-bottom:1rem;opacity:0.85;line-height:1.6">
-      Borra <strong>toda</strong> la información: artículos, ventas, compras, ajustes, historial de importaciones y versiones guardadas. El inventario queda en cero. <strong>Esta acción es irreversible.</strong>
-    </p>
-    <button onclick="resetCompleto()" style="color:var(--red-text);border-color:#6A1010;background:rgba(196,48,48,0.15)">
-      <i class="ti ti-trash-x"></i> Borrar todo y resetear a cero
-    </button>
-  </div>
-</div>
-
-<!-- KARDEX / HISTORIAL DE MOVIMIENTOS -->
-<div id="view-kardex" class="view">
-  <div class="card">
-    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:1rem">
-      <div class="card-title" style="margin-bottom:0"><i class="ti ti-list-details" style="margin-right:6px"></i>Historial de movimientos</div>
-      <button onclick="exportKardex()" style="font-size:12px;padding:5px 12px"><i class="ti ti-table-export"></i> Exportar Excel</button>
-    </div>
-    <!-- Filtros -->
-    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:1rem">
-      <div style="position:relative;flex:2;min-width:180px">
-        <input type="text" id="kardex-filtro-art" placeholder="Filtrar por artículo o código…"
-          oninput="filtrarKardex()" style="width:100%">
-      </div>
-      <input type="text" id="kardex-desde" placeholder="Desde dd/mm/aaaa" style="width:130px;font-size:13px"
-        oninput="renderKardex()">
-      <input type="text" id="kardex-hasta" placeholder="Hasta dd/mm/aaaa" style="width:130px;font-size:13px"
-        oninput="renderKardex()">
-      <select id="kardex-tipo" onchange="renderKardex()" style="font-size:13px">
-        <option value="">Todos los tipos</option>
-        <option value="COMPRA">COMPRA</option>
-        <option value="VENTA">VENTA</option>
-        <option value="NCV">NCV</option>
-        <option value="NDV">NDV</option>
-        <option value="AJUSTE_CONTEO">AJUSTE_CONTEO</option>
-        <option value="AJUSTE_INGRESO">AJUSTE_INGRESO</option>
-        <option value="AJUSTE_EGRESO">AJUSTE_EGRESO</option>
-      </select>
-      <button onclick="limpiarFiltrosKardex()" style="font-size:12px;padding:5px 10px"><i class="ti ti-x"></i> Limpiar</button>
-    </div>
-    <div id="kardex-resumen" style="font-size:12px;color:var(--text-secondary);margin-bottom:8px"></div>
-    <div class="table-wrap">
-      <table>
-        <thead><tr>
-          <th>Fecha/Hora</th>
-          <th>Tipo</th>
-          <th>Artículo</th>
-          <th style="text-align:right">Cant.</th>
-          <th style="text-align:right">Ant.</th>
-          <th style="text-align:right">Post.</th>
-          <th>Usuario</th>
-          <th>Obs.</th>
-        </tr></thead>
-        <tbody id="kardex-tbody">
-          <tr><td colspan="8"><div class="empty"><i class="ti ti-list-details"></i>Sin movimientos registrados aún</div></td></tr>
-        </tbody>
-      </table>
-    </div>
-    <div id="kardex-paginacion" style="display:flex;gap:6px;justify-content:center;margin-top:1rem;align-items:center"></div>
-    <div style="text-align:center;margin-top:8px">
-      <button id="kardex-load-more-btn" onclick="loadKardexMore()" style="display:none;font-size:12px;padding:6px 14px">
-        <i class="ti ti-download"></i> Cargar más movimientos desde la base
-      </button>
-    </div>
-  </div>
-</div>
-
-<!-- DIAGNÓSTICO DEL SISTEMA -->
-<div id="view-diagnostico" class="view">
-  <div class="card">
-    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:1rem">
-      <div class="card-title" style="margin-bottom:0"><i class="ti ti-stethoscope" style="margin-right:6px"></i>Diagnóstico del Sistema</div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button class="primary" onclick="ejecutarDiagnostico()"><i class="ti ti-player-play"></i> Ejecutar diagnóstico</button>
-        <button onclick="exportarDiagnostico()" id="diag-export-btn" disabled><i class="ti ti-download"></i> Exportar informe</button>
-      </div>
-    </div>
-    <div style="font-size:12px;color:var(--text-secondary);display:flex;gap:16px;flex-wrap:wrap;margin-bottom:1rem">
-      <span id="diag-last-run">Último diagnóstico: nunca ejecutado</span>
-      <span id="diag-exec-time"></span>
-    </div>
-    <div id="diag-summary" style="display:none;margin-bottom:1rem"></div>
-    <div id="diag-results"><div class="empty"><i class="ti ti-stethoscope"></i>Ejecutá el diagnóstico para revisar la integridad de la base de datos</div></div>
-  </div>
-</div>
-
-<!-- MODAL EDITAR VENTA -->
-<div id="edit-venta-modal" class="modal-backdrop" style="display:none">
-  <div class="modal-box" style="max-width:520px">
-    <div class="modal-title">Editar venta</div>
-    <input type="hidden" id="ev-venta-idx">
-    <div class="form-grid">
-      <div class="form-group">
-        <label>Artículo</label>
-        <div style="position:relative">
-          <input type="text" id="ev-art-search" placeholder="Buscar por código o nombre…"
-            oninput="buscarArticuloEditVenta()" onfocus="buscarArticuloEditVenta()" autocomplete="off" style="width:100%">
-          <div id="ev-art-results" style="display:none;position:absolute;top:100%;left:0;right:0;z-index:60;
-            background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);
-            max-height:200px;overflow-y:auto;margin-top:2px;box-shadow:0 4px 20px rgba(0,0,0,0.3)"></div>
-        </div>
-        <div id="ev-art-chip" style="display:none;margin-top:5px;font-size:12px;
-          padding:5px 10px;background:var(--blue-bg);border-radius:var(--radius);color:var(--blue-text)">
-        </div>
-      </div>
-      <div class="form-row">
-        <div class="form-group">
-          <label>Cantidad</label>
-          <input type="number" id="ev-cantidad" min="0" step="any" style="width:100%">
-        </div>
-        <div class="form-group">
-          <label>Tipo comprobante</label>
-          <select id="ev-tipocomp" style="width:100%">
-            <option value="FAC">FAC — Factura (resta stock)</option>
-            <option value="NCV">NCV — Nota crédito (suma stock)</option>
-            <option value="NDV">NDV — Nota débito (suma stock)</option>
-          </select>
-        </div>
-      </div>
-      <div class="form-group">
-        <label>Fecha de la venta</label>
-        <input type="text" id="ev-fecha" placeholder="dd/mm/aaaa" style="width:100%">
-      </div>
-      <div class="form-group">
-        <label>Observación <span style="color:var(--text-hint);font-weight:400">(opcional)</span></label>
-        <input type="text" id="ev-obs" maxlength="200" style="width:100%">
-      </div>
-    </div>
-    <div class="modal-footer">
-      <button onclick="cerrarEditVenta()">Cancelar</button>
-      <button class="primary" onclick="guardarEditVenta()"><i class="ti ti-check"></i> Guardar cambios</button>
-    </div>
-  </div>
-</div>
-
-<div class="app-footer">
-  Gestión de Stock TodoPuros<sup>®</sup> &nbsp;·&nbsp; Desarrollado por <strong>ZekeDev</strong> &nbsp;·&nbsp; Todos los derechos reservados
-</div>
-</div><!-- /app-shell -->
-</div><!-- /app-content -->
-
-<!-- MODAL artículo -->
-<div id="modal-backdrop" class="modal-backdrop">
-  <div class="modal-box">
-    <div class="modal-title" id="modal-title">Agregar artículo</div>
-    <div class="form-grid">
-      <div class="form-group"><label>Código</label><input type="text" id="new-codigo" placeholder="ej: ART-001"></div>
-      <div class="form-group"><label>Nombre</label><input type="text" id="new-nombre" placeholder="Nombre del artículo"></div>
-      <div class="form-group"><label>Proveedor <span style="color:var(--text-hint);font-weight:400">(opcional)</span></label><input type="text" id="new-proveedor" placeholder="Nombre del proveedor"></div>
-      <div class="form-row">
-        <div class="form-group"><label>Stock inicial</label><input type="number" id="new-stock" placeholder="100" min="0"></div>
-        <div class="form-group"><label>Umbral mínimo</label><input type="number" id="new-umbral" placeholder="10" min="0"></div>
-      </div>
-      <div class="form-group"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="new-hot"> Alta rotación (marcar manualmente)</label></div>
-    </div>
-    <div class="modal-footer">
-      <button onclick="closeModal()">Cancelar</button>
-      <button class="primary" onclick="saveArticle()"><i class="ti ti-check"></i> Guardar</button>
-    </div>
-  </div>
-</div>
-
-<!-- MODAL editar artículo -->
-<div id="edit-modal-backdrop" class="modal-backdrop">
-  <div class="modal-box">
-    <div class="modal-title">Editar artículo</div>
-    <input type="hidden" id="edit-original-codigo">
-    <div class="form-grid">
-      <div class="form-group"><label>Código <span style="color:var(--text-hint);font-weight:400">(usá el botón 'Cambiar código' en la tabla para esto)</span></label><input type="text" id="edit-codigo" disabled style="opacity:.6;cursor:not-allowed"></div>
-      <div class="form-group"><label>Nombre</label><input type="text" id="edit-nombre"></div>
-      <div class="form-group"><label>Proveedor <span style="color:var(--text-hint);font-weight:400">(opcional)</span></label><input type="text" id="edit-proveedor" placeholder="Nombre del proveedor"></div>
-      <div class="form-row">
-        <div class="form-group"><label>Stock inicial</label><input type="number" id="edit-stock" min="0"></div>
-        <div class="form-group"><label>Umbral mínimo</label><input type="number" id="edit-umbral" min="0"></div>
-      </div>
-      <div class="form-group"><label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="edit-hot"> Alta rotación</label></div>
-    </div>
-    <div class="modal-footer">
-      <button onclick="closeEditModal()">Cancelar</button>
-      <button class="primary" onclick="saveEditArticle()"><i class="ti ti-check"></i> Guardar cambios</button>
-    </div>
-  </div>
-</div>
-
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
-
-<!-- Firebase compat SDK — mismo scope que el resto del JS, sin timing issues -->
-<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
-<script>
-firebase.initializeApp({
-  apiKey: "AIzaSyAfwKjywvjqebDg9bX1Z6UGB2CZEbcSl5o",
-  authDomain: "todopuros-stock.firebaseapp.com",
-  projectId: "todopuros-stock",
-  storageBucket: "todopuros-stock.firebasestorage.app",
-  messagingSenderId: "185446759679",
-  appId: "1:185446759679:web:ee7554b376d6852c8060ca"
-});
-const fbAuth = firebase.auth();
-const fbDb  = firebase.firestore();
-const fbProvider = new firebase.auth.GoogleAuthProvider();
-
-fbAuth.onAuthStateChanged(async user => {
-  if (user) {
-    document.getElementById("auth-screen").style.display = "none";
-    document.getElementById("app-content").style.display = "block";
-    document.getElementById("user-name").textContent = user.displayName || user.email;
-    const av = document.getElementById("user-avatar");
-    av.style.display = user.photoURL ? "block" : "none";
-    if (user.photoURL) av.src = user.photoURL;
-    // Guardar referencia al usuario actual para auditoría (ajustes, etc.)
-    window._currentUser = { email: user.email, name: user.displayName || user.email };
-    renderSandboxUI(); // mostrar banner/botón correcto desde el inicio
-    await runMigrations(); // aplicar migraciones de esquema pendientes (ver sección 8)
-    await loadFromFirebase();
-    renderDashboard();
-  } else {
-    document.getElementById("auth-screen").style.display = "flex";
-    document.getElementById("app-content").style.display = "none";
-  }
-});
-
-function signInWithGoogle() {
-  const btn = document.getElementById("login-btn");
-  btn.disabled = true;
-  btn.innerHTML = '<i class="ti ti-loader-2"></i> Conectando...';
-  fbAuth.signInWithPopup(fbProvider).catch(e => {
-    btn.disabled = false;
-    btn.innerHTML = '<i class="ti ti-brand-google"></i> Ingresar con Google';
-    if (e.code !== "auth/popup-closed-by-user") alert("Error al iniciar sesión: " + e.message);
-  });
-}
-function signOutUser() {
-  if (confirm("¿Cerrar sesión?")) fbAuth.signOut();
-}
-
-// ═══════════════════════════════════════════════════════════════════
-// MODO SANDBOX
-// ═══════════════════════════════════════════════════════════════════
-// Cuando está activo, TODAS las lecturas y escrituras se redirigen a
-// colecciones con prefijo "sandbox_" — completamente aisladas de producción.
-// El toggle persiste en localStorage (por dispositivo, no por usuario).
-const SANDBOX_LS_KEY = 'todopuros_sandbox_mode';
-
-function isSandboxMode() {
-  try { return localStorage.getItem(SANDBOX_LS_KEY) === '1'; } catch(e) { return false; }
-}
-
-function setSandboxMode(on) {
-  try { localStorage.setItem(SANDBOX_LS_KEY, on ? '1' : '0'); } catch(e) {}
-}
-
-/**
- * Reemplazo de fbDb.collection(name) que respeta el modo Sandbox.
- * USAR SIEMPRE fbCol('ventas') EN VEZ DE fbDb.collection('ventas')
- * en todo código nuevo. El código legacy con fbDb.collection() directo
- * sigue funcionando (apunta a producción) — se migra gradualmente.
- */
-function fbCol(name) {
-  const prefix = isSandboxMode() ? 'sandbox_' : '';
-  return fbDb.collection(prefix + name);
-}
-function fbDocRef(name, id) {
-  return fbCol(name).doc(id);
-}
-
-/** Actualiza el botón y banner visual según el modo actual */
-function renderSandboxUI() {
-  const on  = isSandboxMode();
-  const btn = document.getElementById('sandbox-toggle');
-  const ban = document.getElementById('sandbox-banner');
-  if (btn) {
-    btn.textContent = on ? '🧪 SANDBOX (activo)' : '🏭 Producción';
-    btn.style.background = on ? 'var(--orange)' : 'var(--bg-secondary)';
-    btn.style.color = on ? '#fff' : 'var(--text-secondary)';
-    btn.style.border = on ? '1px solid var(--orange)' : '1px solid var(--border)';
-  }
-  if (ban) ban.style.display = on ? 'block' : 'none';
-}
-
-/**
- * Cambia entre modo Sandbox y Producción.
- * Recarga todos los datos desde la colección correspondiente —
- * NUNCA mezcla datos de ambos entornos en memoria.
- */
-async function toggleSandboxUI() {
-  const next = !isSandboxMode();
-  const msg = next
-    ? '¿Activar modo SANDBOX?\n\nVas a trabajar sobre una base de datos aislada de pruebas. Nada de lo que hagas va a afectar producción.'
-    : '¿Volver a modo PRODUCCIÓN?\n\nVas a trabajar sobre los datos reales del negocio.';
-  if (!confirm(msg)) return;
-
-  setSandboxMode(next);
-  renderSandboxUI();
-  showSyncStatus(next ? 'Cargando Sandbox…' : 'Cargando Producción…', 'loading');
-
-  // Recargar TODO el estado desde el entorno correspondiente
-  await loadFromFirebase();
-  renderDashboard();
-  alert(next
-    ? '✓ Modo Sandbox activado. Trabajando sobre datos de prueba.'
-    : '✓ Modo Producción activado. Trabajando sobre datos reales.');
-}
-</script>
-
-<script>
 // ─── SEGURIDAD: ESCAPE HTML ─────────────────────────────────────────────────
 // Usar esc() en TODO innerHTML que contenga datos externos (artículos, archivos,
 // proveedores, clientes, etc.) para prevenir XSS.
@@ -1360,7 +18,7 @@ async function toggleSandboxUI() {
 // Cada migración se ejecuta UNA sola vez, de forma idempotente: si se
 // vuelve a correr por error, no debe duplicar ni corromper datos.
 
-const SCHEMA_VERSION_ACTUAL = 3;
+const SCHEMA_VERSION_ACTUAL = 4;
 
 /**
  * uuidv4 — generador simple sin dependencias externas.
@@ -1372,6 +30,10 @@ function generarUUID() {
     const v = c === 'x' ? r : (r & 0x3 | 0x8);
     return v.toString(16);
   });
+}
+
+function codigoProveedorPredeterminado(codigo) {
+  return `PENDIENTE-${codigo || 'ARTICULO'}`;
 }
 
 /**
@@ -1444,9 +106,26 @@ async function migracion_003_asignarTsAVentasLegacy() {
   return { actualizados };
 }
 
+/** Migración 3 → 4: agregar un código de proveedor a artículos existentes. */
+async function migracion_004_agregarCodigoProveedor() {
+  let asignados = 0;
+  Object.values(state.inventario).forEach(item => {
+    if (!String(item.codigoProveedor || '').trim()) {
+      item.codigoProveedor = codigoProveedorPredeterminado(item.codigo);
+      asignados++;
+    }
+  });
+  if (asignados > 0 && !(await save())) {
+    throw new Error('No se pudieron guardar los códigos de proveedor predeterminados.');
+  }
+  console.info(`[migración 004] Código de proveedor asignado a ${asignados} artículo(s).`);
+  return { asignados };
+}
+
 const MIGRACIONES = [
   { version: 2, fn: migracion_002_asignarUUIDsArticulos, desc: 'Asignar articuloId (UUID) a artículos existentes' },
   { version: 3, fn: migracion_003_asignarTsAVentasLegacy, desc: 'Asignar ts numérico a lotes de ventas legacy sin timestamp' },
+  { version: 4, fn: migracion_004_agregarCodigoProveedor, desc: 'Agregar código de proveedor a artículos existentes' },
 ];
 
 /**
@@ -1496,7 +175,7 @@ async function runMigrations() {
 // ═══════════════════════════════════════════════════════════════════
 // El Kardex registra MOVIMIENTOS DE STOCK (venta, compra, ajuste).
 // Esta colección registra CAMBIOS DE DATOS del artículo (nombre, código,
-// proveedor, umbral, etc.) — son conceptos distintos y se mantienen separados
+// proveedor, código de proveedor, umbral, etc.) — son conceptos distintos y se mantienen separados
 // para no mezclar "qué pasó con el stock" con "qué cambió del artículo".
 
 /**
@@ -2254,13 +933,25 @@ function renderDashboard() {
 }
 
 // ─── BASE DE DATOS TABLE ──────────────────────────────────────────────────────
+const BD_PAGE_SIZE = 50;
+let bdPage = 0;
+
 function renderBDTable() {
   const q=(document.getElementById('bd-search')?.value||'').toLowerCase();
   let items=inventarioActivo();
-  if(q) items=items.filter(i=>i.codigo.toLowerCase().includes(q)||i.nombre.toLowerCase().includes(q)||(i.proveedor||'').toLowerCase().includes(q));
+  if(q) items=items.filter(i=>i.codigo.toLowerCase().includes(q)||i.nombre.toLowerCase().includes(q)||(i.proveedor||'').toLowerCase().includes(q)||(i.codigoProveedor||'').toLowerCase().includes(q));
   const tbody=document.getElementById('bd-tbody');
-  if(!items.length){tbody.innerHTML=`<tr><td colspan="10"><div class="empty"><i class="ti ti-database-off"></i>${!Object.keys(state.inventario).length?'La base de datos está vacía. Importá un Excel o agregá artículos manualmente.':'Sin resultados'}</div></td></tr>`;return;}
-  tbody.innerHTML=items.map(i=>{
+  const pagination=document.getElementById('bd-pagination');
+  if(!items.length){
+    tbody.innerHTML=`<tr><td colspan="11"><div class="empty"><i class="ti ti-database-off"></i>${!Object.keys(state.inventario).length?'La base de datos está vacía. Importá un Excel o agregá artículos manualmente.':'Sin resultados'}</div></td></tr>`;
+    pagination.innerHTML='';
+    return;
+  }
+  const totalPages=Math.ceil(items.length/BD_PAGE_SIZE);
+  bdPage=Math.min(Math.max(0,bdPage),totalPages-1);
+  const start=bdPage*BD_PAGE_SIZE;
+  const pageItems=items.slice(start,start+BD_PAGE_SIZE);
+  tbody.innerHTML=pageItems.map(i=>{
     const disp=i.stockInicial-i.vendido;
     const isHot=isHotItem(i);
     const ultMov=ultimoMovimiento(i.codigo);
@@ -2268,6 +959,7 @@ function renderBDTable() {
       <td style="font-family:var(--mono);font-size:12px">${esc(i.codigo)}</td>
       <td>${esc(i.nombre)}</td>
       <td>${i.proveedor?`<span class="prov-tag">${esc(i.proveedor)}</span>`:'<span style="color:var(--text-hint);font-size:12px">—</span>'}</td>
+      <td><input type="text" aria-label="Código de proveedor para ${esc(i.nombre)}" value="${esc(i.codigoProveedor||codigoProveedorPredeterminado(i.codigo))}" style="width:145px;font-size:12px;padding:4px 6px" onchange="updateCodigoProveedor('${esc(i.codigo)}',this.value)"></td>
       <td style="text-align:right">${i.stockInicial}</td>
       <td style="text-align:right;color:var(--text-secondary)">${i.vendido}</td>
       <td style="text-align:right;font-weight:500">${disp}</td>
@@ -2285,9 +977,29 @@ function renderBDTable() {
       </td>
     </tr>`;
   }).join('');
+  pagination.innerHTML=`
+    <button onclick="bdPage=Math.max(0,bdPage-1);renderBDTable()" ${bdPage===0?'disabled':''} style="padding:5px 12px;font-size:12px"><i class="ti ti-chevron-left"></i> Anterior</button>
+    <span style="font-size:12px;color:var(--text-secondary)">Página ${bdPage+1} de ${totalPages} · ${start+1}–${Math.min(start+BD_PAGE_SIZE,items.length)} de ${items.length} artículos</span>
+    <button onclick="bdPage=Math.min(${totalPages-1},bdPage+1);renderBDTable()" ${bdPage===totalPages-1?'disabled':''} style="padding:5px 12px;font-size:12px">Siguiente <i class="ti ti-chevron-right"></i></button>
+  `;
 }
 
 function updateUmbral(cod,val){if(state.inventario[cod]){state.inventario[cod].umbral=parseInt(val)||0;save();}}
+async function updateCodigoProveedor(cod, valor) {
+  const item = state.inventario[cod];
+  if (!item) return;
+  const anterior = item.codigoProveedor || codigoProveedorPredeterminado(item.codigo);
+  const nuevo = String(valor || '').trim() || codigoProveedorPredeterminado(item.codigo);
+  if (nuevo.length > 120) {
+    alert('El código de proveedor no puede superar 120 caracteres.');
+    renderBDTable();
+    return;
+  }
+  if (anterior === nuevo) return;
+  item.codigoProveedor = nuevo;
+  await save();
+  await registrarCambioArticulo(cod, 'codigoProveedor', anterior, nuevo);
+}
 function deleteArticle(cod){
   // SOFT DELETE: el artículo nunca se borra físicamente — se marca como
   // eliminado y desaparece de listados/búsquedas (inventarioActivo()), pero
@@ -2338,6 +1050,9 @@ function restaurarArticulo(cod){
 }
 
 // ─── INVENTARIO TABLE ─────────────────────────────────────────────────────────
+const INVENTARIO_PAGE_SIZE = 50;
+let inventarioPage = 0;
+
 function renderInventarioTable() {
   const q=(document.getElementById('search-input')?.value||'').toLowerCase();
   const f=document.getElementById('filter-estado')?.value||'';
@@ -2347,8 +1062,17 @@ function renderInventarioTable() {
   if(f) items=items.filter(i=>getEstado(i)===f);
   if(fUltimos==='last') items=items.filter(articuloEnUltimaImportacion);
   const tbody=document.getElementById('inventario-tbody');
-  if(!items.length){tbody.innerHTML=`<tr><td colspan="9"><div class="empty"><i class="ti ti-database-off"></i>${!Object.keys(state.inventario).length?'Cargá la base de datos primero':'Sin resultados'}</div></td></tr>`;return;}
-  tbody.innerHTML=items.map(i=>{
+  const pagination=document.getElementById('inventario-pagination');
+  if(!items.length){
+    tbody.innerHTML=`<tr><td colspan="9"><div class="empty"><i class="ti ti-database-off"></i>${!Object.keys(state.inventario).length?'Cargá la base de datos primero':'Sin resultados'}</div></td></tr>`;
+    pagination.innerHTML='';
+    return;
+  }
+  const totalPages=Math.ceil(items.length/INVENTARIO_PAGE_SIZE);
+  inventarioPage=Math.min(Math.max(0,inventarioPage),totalPages-1);
+  const start=inventarioPage*INVENTARIO_PAGE_SIZE;
+  const pageItems=items.slice(start,start+INVENTARIO_PAGE_SIZE);
+  tbody.innerHTML=pageItems.map(i=>{
     const disp=i.stockInicial-i.vendido,est=getEstado(i);
     const ultMov=ultimoMovimiento(i.codigo);
     return `<tr>
@@ -2366,6 +1090,11 @@ function renderInventarioTable() {
       </td>
     </tr>`;
   }).join('');
+  pagination.innerHTML=`
+    <button onclick="inventarioPage=Math.max(0,inventarioPage-1);renderInventarioTable()" ${inventarioPage===0?'disabled':''} style="padding:5px 12px;font-size:12px"><i class="ti ti-chevron-left"></i> Anterior</button>
+    <span style="font-size:12px;color:var(--text-secondary)">Página ${inventarioPage+1} de ${totalPages} · ${start+1}–${Math.min(start+INVENTARIO_PAGE_SIZE,items.length)} de ${items.length} artículos</span>
+    <button onclick="inventarioPage=Math.min(${totalPages-1},inventarioPage+1);renderInventarioTable()" ${inventarioPage===totalPages-1?'disabled':''} style="padding:5px 12px;font-size:12px">Siguiente <i class="ti ti-chevron-right"></i></button>
+  `;
 }
 
 // ─── BD IMPORT ────────────────────────────────────────────────────────────────
@@ -2387,10 +1116,12 @@ function handleBDFile(evt){
       const tbl=document.getElementById('bd-preview-table');
       tbl.innerHTML=`<thead><tr>${headers.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.slice(1,6).map(r=>'<tr>'+headers.map((_,i)=>`<td>${esc(r[i]??'')} </td>`).join('')+'</tr>').join('')}</tbody>`;
       // mapper
-      const fields=[{key:'bdc_codigo',label:'Columna: Código',hint:'codigo'},{key:'bdc_nombre',label:'Columna: Nombre',hint:'nombre'},{key:'bdc_stock',label:'Columna: Cantidad/Stock',hint:'stock'},{key:'bdc_umbral',label:'Columna: Umbral mín. (opcional)',hint:'umbral'}];
+      const fields=[{key:'bdc_codigo',label:'Columna: Código',hint:'codigo'},{key:'bdc_nombre',label:'Columna: Nombre',hint:'nombre'},{key:'bdc_stock',label:'Columna: Cantidad/Stock',hint:'stock'},{key:'bdc_umbral',label:'Columna: Umbral mín. (opcional)',hint:'umbral'},{key:'bdc_codigo_proveedor',label:'Columna: Código proveedor (opcional)',hint:'codigo proveedor',optional:true}];
       const opts=best=>['(ignorar)',...headers].map(x=>`<option value="${x}"${x===best?' selected':''}>${x}</option>`).join('');
       document.getElementById('bd-mapper').innerHTML=fields.map(f=>{
-        const best=headers.find(h=>h.toLowerCase().includes(f.hint))||headers[0];
+        const best=headers.find(h=>f.key==='bdc_codigo_proveedor'
+          ? /cod.*prov|prov.*cod/.test(h.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,''))
+          : h.toLowerCase().includes(f.hint))||(f.optional?'(ignorar)':headers[0]);
         return `<div><label style="font-size:12px;color:var(--text-secondary);display:block;margin-bottom:5px">${f.label}</label><select id="${f.key}" style="width:100%">${opts(best)}</select></div>`;
       }).join('');
       document.getElementById('bd-preview').style.display='block';
@@ -2401,17 +1132,19 @@ function handleBDFile(evt){
 function confirmBDImport(){
   const {rows,headers}=pendingBDData;
   const g=id=>document.getElementById(id)?.value;
-  const cCod=g('bdc_codigo'),cNom=g('bdc_nombre'),cStock=g('bdc_stock'),cUmbral=g('bdc_umbral');
+  const cCod=g('bdc_codigo'),cNom=g('bdc_nombre'),cStock=g('bdc_stock'),cUmbral=g('bdc_umbral'),cCodigoProveedor=g('bdc_codigo_proveedor');
   if(cCod==='(ignorar)'||cNom==='(ignorar)'){alert('Seleccioná al menos código y nombre.');return;}
-  const iCod=headers.indexOf(cCod),iNom=headers.indexOf(cNom),iStock=cStock!=='(ignorar)'?headers.indexOf(cStock):-1,iUmbral=cUmbral!=='(ignorar)'?headers.indexOf(cUmbral):-1;
+  const iCod=headers.indexOf(cCod),iNom=headers.indexOf(cNom),iStock=cStock!=='(ignorar)'?headers.indexOf(cStock):-1,iUmbral=cUmbral!=='(ignorar)'?headers.indexOf(cUmbral):-1,iCodigoProveedor=cCodigoProveedor!=='(ignorar)'?headers.indexOf(cCodigoProveedor):-1;
+  if(iCodigoProveedor>=0&&rows.some(row=>String(row[iCodigoProveedor]??'').trim().length>120)){alert('Un código de proveedor del archivo supera los 120 caracteres.');return;}
   let added=0,updated=0;
   rows.forEach(row=>{
     const cod=String(row[iCod]??'').trim(),nom=String(row[iNom]??'').trim();
     if(!cod||!nom)return;
     const stock=iStock>=0?(parseFloat(row[iStock])||0):0;
     const umbral=iUmbral>=0?(parseFloat(row[iUmbral])||10):10;
-    if(!state.inventario[cod]){state.inventario[cod]={codigo:cod,nombre:nom,stockInicial:stock,vendido:0,umbral,sinMovimiento:false};added++;}
-    else{state.inventario[cod].nombre=nom;state.inventario[cod].stockInicial=stock;state.inventario[cod].umbral=umbral;updated++;}
+    const codigoProveedor=iCodigoProveedor>=0?String(row[iCodigoProveedor]??'').trim():'';
+    if(!state.inventario[cod]){state.inventario[cod]={codigo:cod,nombre:nom,codigoProveedor:codigoProveedor||codigoProveedorPredeterminado(cod),stockInicial:stock,vendido:0,umbral,sinMovimiento:false};added++;}
+    else{state.inventario[cod].nombre=nom;state.inventario[cod].stockInicial=stock;state.inventario[cod].umbral=umbral;if(codigoProveedor)state.inventario[cod].codigoProveedor=codigoProveedor;else if(!String(state.inventario[cod].codigoProveedor||'').trim())state.inventario[cod].codigoProveedor=codigoProveedorPredeterminado(cod);updated++;}
   });
   save();
   alert(`Base de datos actualizada: ${added} artículos nuevos, ${updated} actualizados.`);
@@ -2422,7 +1155,7 @@ function confirmBDImport(){
 function exportBD(){
   const items=inventarioActivo();
   if(!items.length){alert('La base de datos está vacía.');return;}
-  const ws=XLSX.utils.json_to_sheet(items.map(i=>({Código:i.codigo,Nombre:i.nombre,Proveedor:i.proveedor||'','Stock inicial':i.stockInicial,'Vendido':i.vendido,'Disponible':i.stockInicial-i.vendido,'Umbral mínimo':i.umbral,'Alta rotación':i.altaRotacion?'Sí':'No'})));
+  const ws=XLSX.utils.json_to_sheet(items.map(i=>({Código:i.codigo,Nombre:i.nombre,Proveedor:i.proveedor||'','Código proveedor':i.codigoProveedor||codigoProveedorPredeterminado(i.codigo),'Stock inicial':i.stockInicial,'Vendido':i.vendido,'Disponible':i.stockInicial-i.vendido,'Umbral mínimo':i.umbral,'Alta rotación':i.altaRotacion?'Sí':'No'})));
   const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Base de datos');
   XLSX.writeFile(wb,'base-datos-todopuros.xlsx');
 }
@@ -2541,6 +1274,8 @@ function renderUnknownWizard(){
           <div style="margin-top:8px;display:none" id="add-fields-${idx}">
             <div class="step-label">Stock inicial</div>
             <input type="number" id="add-stock-${idx}" value="0" min="0" style="width:100%" onclick="event.stopPropagation()">
+            <div class="step-label" style="margin-top:8px">Código de proveedor</div>
+            <input type="text" id="add-codigo-proveedor-${idx}" value="${esc(codigoProveedorPredeterminado(u.cod))}" style="width:100%" onclick="event.stopPropagation()">
           </div>
         </div>
         <div class="opt-card" id="opt-match-${idx}" onclick="setUnknownAction(${idx},'match')">
@@ -2691,6 +1426,7 @@ function proceedToMissing(){
     const res=unknownResolutions[idx]||{};
     if(!res.action){alert('Falta tomar una decisión para: '+pendingUnknown[idx].nom);allOk=false;break;}
     if(res.action==='match'&&!res.matchCod){alert('Seleccioná el artículo existente para: '+pendingUnknown[idx].nom);allOk=false;break;}
+    if(res.action==='add'&&String(document.getElementById(`add-codigo-proveedor-${idx}`)?.value||'').trim().length>120){alert('El código de proveedor no puede superar 120 caracteres.');allOk=false;break;}
   }
   if(!allOk)return;
 
@@ -2700,7 +1436,8 @@ function proceedToMissing(){
     const u=pendingUnknown[idx];
     if(res.action==='add'){
       const stock=parseInt(document.getElementById(`add-stock-${idx}`)?.value)||0;
-      state.inventario[u.cod]={codigo:u.cod,nombre:u.nom,stockInicial:stock,vendido:0,umbral:10,sinMovimiento:false};
+      const codigoProveedor=(document.getElementById(`add-codigo-proveedor-${idx}`)?.value||'').trim();
+      state.inventario[u.cod]={codigo:u.cod,nombre:u.nom,codigoProveedor:codigoProveedor||codigoProveedorPredeterminado(u.cod),stockInicial:stock,vendido:0,umbral:10,sinMovimiento:false};
     } else if(res.action==='match'){
       const newName=(document.getElementById(`rename-input-${idx}`)?.value||'').trim();
       if(newName) state.inventario[res.matchCod].nombre=newName;
@@ -2747,6 +1484,22 @@ function applyBulkAction(){
 
 // ─── CONFIRM IMPORT ───────────────────────────────────────────────────────────
 async function confirmImport(){
+  if(importacionEnCurso)return;
+  importacionEnCurso=true;
+  const loadingScreen=document.getElementById('import-loading-screen');
+  loadingScreen.classList.add('visible');
+  try {
+    // Permite que el navegador pinte la pantalla antes de procesar todas las filas.
+    await new Promise(resolve=>requestAnimationFrame(resolve));
+    await procesarImportacionConfirmada();
+  } finally {
+    loadingScreen.classList.remove('visible');
+    importacionEnCurso=false;
+  }
+}
+
+let importacionEnCurso=false;
+async function procesarImportacionConfirmada(){
   // Auto-snapshot before applying import
   await autoSnapshot('Antes de importar: ' + (pendingSalesData?.filename || 'ventas'));
 
@@ -2868,7 +1621,7 @@ function renderHistorial(){
 let editingCodigo=null;
 function showAddArticle(){
   document.getElementById('modal-title').textContent='Agregar artículo';
-  ['new-codigo','new-nombre','new-proveedor'].forEach(id=>document.getElementById(id).value='');
+  ['new-codigo','new-nombre','new-proveedor','new-codigo-proveedor'].forEach(id=>document.getElementById(id).value='');
   document.getElementById('new-stock').value='0';
   document.getElementById('new-umbral').value='10';
   document.getElementById('new-hot').checked=false;
@@ -2881,19 +1634,21 @@ function saveArticle(){
   const stock=parseInt(document.getElementById('new-stock').value)||0;
   const umbral=parseInt(document.getElementById('new-umbral').value)||10;
   const proveedor=document.getElementById('new-proveedor').value.trim();
+  const codigoProveedor=document.getElementById('new-codigo-proveedor').value.trim()||codigoProveedorPredeterminado(cod);
   const altaRotacion=document.getElementById('new-hot').checked;
 
   // ── Validaciones ──────────────────────────────────────────────────────────
   if(!cod||!nom){alert('Completá código y nombre.');return;}
   if(cod.length>60){alert('El código no puede superar 60 caracteres.');return;}
   if(nom.length>250){alert('El nombre no puede superar 250 caracteres.');return;}
+  if(codigoProveedor.length>120){alert('El código de proveedor no puede superar 120 caracteres.');return;}
   if(state.inventario[cod]){alert('Ya existe un artículo con ese código.');return;}
   if(stock<0){alert('El stock inicial no puede ser negativo.');return;}
   if(umbral<0){alert('El umbral mínimo no puede ser negativo.');return;}
   if(!Number.isFinite(stock)||!Number.isFinite(umbral)){alert('Stock y umbral deben ser números válidos.');return;}
 
   state.inventario[cod]={
-    codigo:cod, articuloId: generarUUID(), nombre:nom,
+    codigo:cod, articuloId: generarUUID(), nombre:nom, codigoProveedor,
     stockInicial:stock, vendido:0, umbral, sinMovimiento:false, proveedor, altaRotacion
   };
   save();closeModal();renderBDTable();renderDashboard();
@@ -2906,6 +1661,7 @@ function showEditArticle(cod){
   document.getElementById('edit-codigo').value=item.codigo;
   document.getElementById('edit-nombre').value=item.nombre;
   document.getElementById('edit-proveedor').value=item.proveedor||'';
+  document.getElementById('edit-codigo-proveedor').value=item.codigoProveedor||codigoProveedorPredeterminado(item.codigo);
   document.getElementById('edit-stock').value=item.stockInicial;
   document.getElementById('edit-umbral').value=item.umbral;
   document.getElementById('edit-hot').checked=!!item.altaRotacion;
@@ -2921,11 +1677,13 @@ async function saveEditArticle(){
   const stock = parseInt(document.getElementById('edit-stock').value);
   const umbral = parseInt(document.getElementById('edit-umbral').value);
   const proveedor = document.getElementById('edit-proveedor').value.trim();
+  const codigoProveedor = document.getElementById('edit-codigo-proveedor').value.trim()||codigoProveedorPredeterminado(origCod);
   const altaRotacion = document.getElementById('edit-hot').checked;
 
   // ── Validaciones ──────────────────────────────────────────────────────────
   if (!nom) { alert('El nombre no puede estar vacío.'); return; }
   if (nom.length > 250) { alert('El nombre no puede superar 250 caracteres.'); return; }
+  if (codigoProveedor.length > 120) { alert('El código de proveedor no puede superar 120 caracteres.'); return; }
   if (!Number.isFinite(stock) || stock < 0) { alert('Stock inicial inválido (debe ser ≥ 0).'); return; }
   if (!Number.isFinite(umbral) || umbral < 0) { alert('Umbral mínimo inválido (debe ser ≥ 0).'); return; }
 
@@ -2936,11 +1694,12 @@ async function saveEditArticle(){
   const cambios = [];
   if (old.nombre !== nom)             cambios.push(['nombre', old.nombre, nom]);
   if ((old.proveedor||'') !== proveedor) cambios.push(['proveedor', old.proveedor||'', proveedor]);
+  if ((old.codigoProveedor||codigoProveedorPredeterminado(origCod)) !== codigoProveedor) cambios.push(['codigoProveedor', old.codigoProveedor||codigoProveedorPredeterminado(origCod), codigoProveedor]);
   if (old.umbral !== umbral)          cambios.push(['umbral', old.umbral, umbral]);
   if (old.stockInicial !== stock)     cambios.push(['stockInicial', old.stockInicial, stock]);
   if (!!old.altaRotacion !== altaRotacion) cambios.push(['altaRotacion', !!old.altaRotacion, altaRotacion]);
 
-  state.inventario[origCod] = { ...old, nombre: nom, stockInicial: stock, umbral, proveedor, altaRotacion };
+  state.inventario[origCod] = { ...old, nombre: nom, stockInicial: stock, umbral, proveedor, codigoProveedor, altaRotacion };
 
   await save();
   for (const [campo, antes, despues] of cambios) {
@@ -3326,7 +2085,7 @@ function buscarArticuloCompra() {
 
   // Filtrar por texto si hay query
   let filtrados = q
-    ? todos.filter(i => i.codigo.toLowerCase().includes(q) || i.nombre.toLowerCase().includes(q))
+    ? todos.filter(i => i.codigo.toLowerCase().includes(q) || i.nombre.toLowerCase().includes(q) || (i.codigoProveedor||'').toLowerCase().includes(q))
     : todos;
 
   // Ordenar: artículos del proveedor primero (sugerencias), luego el resto
@@ -3358,7 +2117,7 @@ function buscarArticuloCompra() {
       <div onclick="seleccionarArticuloCompra('${i.codigo.replace(/'/g,"\'")}',event)"
            style="padding:8px 12px;cursor:pointer;font-size:13px;display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--border)">
         <span style="font-family:var(--mono);font-size:11px;color:var(--text-secondary);width:90px;flex-shrink:0">${esc(i.codigo)}</span>
-        <span style="flex:1">${esc(i.nombre)}</span>
+        <span style="flex:1">${esc(i.nombre)}${i.codigoProveedor?`<span style="display:block;font-size:11px;color:var(--text-hint)">Cód. proveedor: ${esc(i.codigoProveedor)}</span>`:''}</span>
         ${i.proveedor ? `<span class="prov-tag">${esc(i.proveedor)}</span>` : ''}
       </div>`;
     }).join('');
@@ -3377,10 +2136,19 @@ function seleccionarArticuloCompra(cod, e) {
   compraArtSeleccionado = cod;
   document.getElementById('compra-art-search').value = '';
   document.getElementById('compra-art-results').style.display = 'none';
+  document.getElementById('compra-codigo-proveedor').value = item.codigoProveedor||codigoProveedorPredeterminado(item.codigo);
+  document.getElementById('compra-codigo-proveedor-wrap').style.display = 'block';
   const chip = document.getElementById('compra-art-selected');
   chip.textContent = `✓ ${item.codigo} — ${item.nombre}${item.proveedor ? ' (' + item.proveedor + ')' : ''}`;
   chip.style.display = 'block';
   document.getElementById('compra-art-cant').focus();
+}
+
+async function actualizarCodigoProveedorCompra(valor) {
+  if (!compraArtSeleccionado) return;
+  await updateCodigoProveedor(compraArtSeleccionado, valor);
+  const item = state.inventario[compraArtSeleccionado];
+  if (item) document.getElementById('compra-codigo-proveedor').value=item.codigoProveedor||codigoProveedorPredeterminado(item.codigo);
 }
 
 function agregarItemCompra() {
@@ -3420,11 +2188,13 @@ function agregarItemCompra() {
   if (existing) {
     existing.cant += cant;
     existing.precio = precio || existing.precio;
+    existing.codigoProveedor = item.codigoProveedor||codigoProveedorPredeterminado(item.codigo);
   } else {
     compraItems.push({
       codigo: item.codigo,
       nombre: item.nombre,
       proveedor: item.proveedor || '',
+      codigoProveedor: item.codigoProveedor||codigoProveedorPredeterminado(item.codigo),
       cant,
       precio
     });
@@ -3433,6 +2203,7 @@ function agregarItemCompra() {
   // Reset selector
   compraArtSeleccionado = null;
   document.getElementById('compra-art-selected').style.display = 'none';
+  document.getElementById('compra-codigo-proveedor-wrap').style.display = 'none';
   document.getElementById('compra-art-search').value = '';
   document.getElementById('compra-art-cant').value = '1';
   document.getElementById('compra-art-precio').value = '0';
@@ -3457,7 +2228,7 @@ function renderCompraItemsTable() {
   totalEl.textContent = '$' + total.toLocaleString('es-AR', {minimumFractionDigits:2, maximumFractionDigits:2});
   tbody.innerHTML = compraItems.map((x, i) => `
     <tr>
-      <td style="font-family:var(--mono);font-size:12px">${esc(x.codigo)}</td>
+      <td style="font-family:var(--mono);font-size:12px">${esc(x.codigo)}<div style="font-size:10px;color:var(--text-hint);font-family:var(--font)">Cód. prov.: ${esc(x.codigoProveedor||'—')}</div></td>
       <td>${esc(x.nombre)}</td>
       <td>${x.proveedor ? `<span class="prov-tag">${esc(x.proveedor)}</span>` : '<span style="color:var(--text-hint);font-size:12px">—</span>'}</td>
       <td style="text-align:right">${x.cant}</td>
@@ -3488,6 +2259,17 @@ Ingresá el código para este artículo:`,
     return;
   }
 
+  const codigoProveedorIngresado = prompt(
+    `Código de proveedor para "${nombre}":`,
+    codigoProveedorPredeterminado(codFinal)
+  );
+  if (codigoProveedorIngresado === null) return;
+  const codigoProveedor = codigoProveedorIngresado.trim()||codigoProveedorPredeterminado(codFinal);
+  if (codigoProveedor.length > 120) {
+    alert('El código de proveedor no puede superar 120 caracteres.');
+    return;
+  }
+
   const umbral = parseInt(prompt('Umbral mínimo de stock (cantidad de alerta):', '5')) || 5;
 
   // Create article
@@ -3495,6 +2277,7 @@ Ingresá el código para este artículo:`,
     codigo: codFinal,
     articuloId: generarUUID(),
     nombre,
+    codigoProveedor,
     proveedor: provNombre || '',
     stockInicial: 0,
     vendido: 0,
@@ -3506,6 +2289,8 @@ Ingresá el código para este artículo:`,
   // Select it directly
   document.getElementById('compra-art-results').style.display = 'none';
   compraArtSeleccionado = codFinal;
+  document.getElementById('compra-codigo-proveedor').value = codigoProveedor;
+  document.getElementById('compra-codigo-proveedor-wrap').style.display = 'block';
   const chip = document.getElementById('compra-art-selected');
   chip.textContent = `✓ ${codFinal} — ${nombre} (NUEVO)`;
   chip.style.display = 'block';
@@ -3603,6 +2388,7 @@ function cancelarCompra() {
   compraArtSeleccionado = null;
   document.getElementById('compra-art-search').value = '';
   document.getElementById('compra-art-selected').style.display = 'none';
+  document.getElementById('compra-codigo-proveedor-wrap').style.display = 'none';
   document.getElementById('compra-nro-factura').value = '';
   document.getElementById('compra-art-cant').value = '1';
   document.getElementById('compra-art-precio').value = '0';
@@ -5169,6 +3955,3 @@ function exportarDiagnostico() {
 }
 
 renderDashboard();
-</script>
-</body>
-</html>

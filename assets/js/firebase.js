@@ -1,0 +1,113 @@
+firebase.initializeApp({
+  apiKey: "AIzaSyAfwKjywvjqebDg9bX1Z6UGB2CZEbcSl5o",
+  authDomain: "todopuros-stock.firebaseapp.com",
+  projectId: "todopuros-stock",
+  storageBucket: "todopuros-stock.firebasestorage.app",
+  messagingSenderId: "185446759679",
+  appId: "1:185446759679:web:ee7554b376d6852c8060ca"
+});
+const fbAuth = firebase.auth();
+const fbDb  = firebase.firestore();
+const fbProvider = new firebase.auth.GoogleAuthProvider();
+
+fbAuth.onAuthStateChanged(async user => {
+  if (user) {
+    document.getElementById("auth-screen").style.display = "none";
+    document.getElementById("app-content").style.display = "block";
+    document.getElementById("user-name").textContent = user.displayName || user.email;
+    const av = document.getElementById("user-avatar");
+    av.style.display = user.photoURL ? "block" : "none";
+    if (user.photoURL) av.src = user.photoURL;
+    // Guardar referencia al usuario actual para auditoría (ajustes, etc.)
+    window._currentUser = { email: user.email, name: user.displayName || user.email };
+    renderSandboxUI(); // mostrar banner/botón correcto desde el inicio
+    await runMigrations(); // aplicar migraciones de esquema pendientes (ver sección 8)
+    await loadFromFirebase();
+    renderDashboard();
+  } else {
+    document.getElementById("auth-screen").style.display = "flex";
+    document.getElementById("app-content").style.display = "none";
+  }
+});
+
+function signInWithGoogle() {
+  const btn = document.getElementById("login-btn");
+  btn.disabled = true;
+  btn.innerHTML = '<i class="ti ti-loader-2"></i> Conectando...';
+  fbAuth.signInWithPopup(fbProvider).catch(e => {
+    btn.disabled = false;
+    btn.innerHTML = '<i class="ti ti-brand-google"></i> Ingresar con Google';
+    if (e.code !== "auth/popup-closed-by-user") alert("Error al iniciar sesión: " + e.message);
+  });
+}
+function signOutUser() {
+  if (confirm("¿Cerrar sesión?")) fbAuth.signOut();
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// MODO SANDBOX
+// ═══════════════════════════════════════════════════════════════════
+// Cuando está activo, TODAS las lecturas y escrituras se redirigen a
+// colecciones con prefijo "sandbox_" — completamente aisladas de producción.
+// El toggle persiste en localStorage (por dispositivo, no por usuario).
+const SANDBOX_LS_KEY = 'todopuros_sandbox_mode';
+
+function isSandboxMode() {
+  try { return localStorage.getItem(SANDBOX_LS_KEY) === '1'; } catch(e) { return false; }
+}
+
+function setSandboxMode(on) {
+  try { localStorage.setItem(SANDBOX_LS_KEY, on ? '1' : '0'); } catch(e) {}
+}
+
+/**
+ * Reemplazo de fbDb.collection(name) que respeta el modo Sandbox.
+ * USAR SIEMPRE fbCol('ventas') EN VEZ DE fbDb.collection('ventas')
+ * en todo código nuevo. El código legacy con fbDb.collection() directo
+ * sigue funcionando (apunta a producción) — se migra gradualmente.
+ */
+function fbCol(name) {
+  const prefix = isSandboxMode() ? 'sandbox_' : '';
+  return fbDb.collection(prefix + name);
+}
+function fbDocRef(name, id) {
+  return fbCol(name).doc(id);
+}
+
+/** Actualiza el botón y banner visual según el modo actual */
+function renderSandboxUI() {
+  const on  = isSandboxMode();
+  const btn = document.getElementById('sandbox-toggle');
+  const ban = document.getElementById('sandbox-banner');
+  if (btn) {
+    btn.textContent = on ? '🧪 SANDBOX (activo)' : '🏭 Producción';
+    btn.style.background = on ? 'var(--orange)' : 'var(--bg-secondary)';
+    btn.style.color = on ? '#fff' : 'var(--text-secondary)';
+    btn.style.border = on ? '1px solid var(--orange)' : '1px solid var(--border)';
+  }
+  if (ban) ban.style.display = on ? 'block' : 'none';
+}
+
+/**
+ * Cambia entre modo Sandbox y Producción.
+ * Recarga todos los datos desde la colección correspondiente —
+ * NUNCA mezcla datos de ambos entornos en memoria.
+ */
+async function toggleSandboxUI() {
+  const next = !isSandboxMode();
+  const msg = next
+    ? '¿Activar modo SANDBOX?\n\nVas a trabajar sobre una base de datos aislada de pruebas. Nada de lo que hagas va a afectar producción.'
+    : '¿Volver a modo PRODUCCIÓN?\n\nVas a trabajar sobre los datos reales del negocio.';
+  if (!confirm(msg)) return;
+
+  setSandboxMode(next);
+  renderSandboxUI();
+  showSyncStatus(next ? 'Cargando Sandbox…' : 'Cargando Producción…', 'loading');
+
+  // Recargar TODO el estado desde el entorno correspondiente
+  await loadFromFirebase();
+  renderDashboard();
+  alert(next
+    ? '✓ Modo Sandbox activado. Trabajando sobre datos de prueba.'
+    : '✓ Modo Producción activado. Trabajando sobre datos reales.');
+}
