@@ -18,18 +18,60 @@
 // Cada migración se ejecuta UNA sola vez, de forma idempotente: si se
 // vuelve a correr por error, no debe duplicar ni corromper datos.
 
-const SCHEMA_VERSION_ACTUAL = 4;
+const SCHEMA_VERSION_ACTUAL = 5;
+
+const ARTICULO_ID_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 /**
  * uuidv4 — generador simple sin dependencias externas.
  * No requiere criptografía fuerte (no es para seguridad, solo identidad interna).
  */
 function generarUUID() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
   return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
     const r = Math.random() * 16 | 0;
     const v = c === 'x' ? r : (r & 0x3 | 0x8);
     return v.toString(16);
   });
+}
+
+function nuevoArticuloId() {
+  const idsUsados = new Set(Object.values(state.inventario || {})
+    .map(item => item && typeof item.articuloId === 'string' ? item.articuloId.toLowerCase() : '')
+    .filter(Boolean));
+  let articuloId;
+  do {
+    articuloId = generarUUID();
+  } while (idsUsados.has(articuloId.toLowerCase()));
+  return articuloId;
+}
+
+function completarArticuloIds(inventario) {
+  const idsUsados = new Set();
+  let asignados = 0;
+
+  Object.values(inventario).forEach(item => {
+    if (!item || typeof item !== 'object') {
+      throw new Error('No se puede asignar articuloId: hay un artículo con estructura inválida.');
+    }
+
+    const idActual = item.articuloId;
+    const idNormalizado = typeof idActual === 'string' ? idActual.toLowerCase() : '';
+    if (!ARTICULO_ID_UUID_RE.test(idActual || '') || idsUsados.has(idNormalizado)) {
+      let nuevoId;
+      do {
+        nuevoId = generarUUID();
+      } while (idsUsados.has(nuevoId.toLowerCase()));
+      item.articuloId = nuevoId;
+      asignados++;
+    }
+
+    idsUsados.add(item.articuloId.toLowerCase());
+  });
+
+  return asignados;
 }
 
 function codigoProveedorPredeterminado(codigo) {
@@ -52,8 +94,8 @@ async function migracion_002_asignarUUIDsArticulos() {
       asignados++;
     }
   });
-  if (asignados > 0) {
-    await save(); // persiste data/main con los nuevos articuloId
+  if (asignados > 0 && !(await save())) {
+    throw new Error('No se pudieron guardar los articuloId asignados.');
   }
   console.info(`[migración 002] UUIDs asignados a ${asignados} artículo(s).`);
   return { asignados };
@@ -122,10 +164,21 @@ async function migracion_004_agregarCodigoProveedor() {
   return { asignados };
 }
 
+/** Migración 4 → 5: completar UUID faltantes, inválidos o duplicados. */
+async function migracion_005_completarArticuloIds() {
+  const asignados = completarArticuloIds(state.inventario);
+  if (asignados > 0 && !(await save())) {
+    throw new Error('No se pudieron guardar los articuloId asignados.');
+  }
+  console.info(`[migración 005] articuloId completados o corregidos: ${asignados}.`);
+  return { asignados };
+}
+
 const MIGRACIONES = [
   { version: 2, fn: migracion_002_asignarUUIDsArticulos, desc: 'Asignar articuloId (UUID) a artículos existentes' },
   { version: 3, fn: migracion_003_asignarTsAVentasLegacy, desc: 'Asignar ts numérico a lotes de ventas legacy sin timestamp' },
   { version: 4, fn: migracion_004_agregarCodigoProveedor, desc: 'Agregar código de proveedor a artículos existentes' },
+  { version: 5, fn: migracion_005_completarArticuloIds, desc: 'Completar y validar articuloId de artículos existentes' },
 ];
 
 /**
@@ -141,10 +194,17 @@ async function runMigrations() {
 
     if (version >= SCHEMA_VERSION_ACTUAL) return; // nada pendiente
 
-    // Necesitamos el inventario cargado en memoria antes de migrar
-    if (!Object.keys(state.inventario).length) {
-      const mainSnap = await fbCol('data').doc('main').get();
-      if (mainSnap.exists) state.inventario = mainSnap.data().inventario || {};
+    // Migrar siempre desde la versión remota que se leyó, no desde una caché anterior.
+    const mainSnap = await fbCol('data').doc('main').get();
+    if (mainSnap.exists) {
+      const main = mainSnap.data();
+      state.inventario = main.inventario || {};
+      state.importLog = main.importLog || [];
+      state._mainVersion = main.updatedAt || null;
+    } else {
+      state.inventario = {};
+      state.importLog = [];
+      state._mainVersion = null;
     }
 
     const historial = meta.historial || [];
@@ -252,7 +312,12 @@ function esc(v) {
 // ─── STATE ───────────────────────────────────────────────────────────────────
 // ventas ya NO van en data/main — cada lote de importación es un doc en /ventas/{id}
 // Esto evita el límite de 1MB de Firestore con el tiempo
-let state = { inventario: {}, ventas: [], ventasAll: [], importLog: [], snapshots: [], compras: [], ajustes: [], kardex: [], weeklyChartInst: null };
+let state = {
+  inventario: {}, ventas: [], ventasAll: [], importLog: [], snapshots: [],
+  compras: [], ajustes: [], kardex: [], weeklyChartInst: null,
+  _firebaseLoadStatus: 'not-loaded', _inventoryLoadStatus: 'not-loaded',
+  _kardexCoverage: 'unverified',
+};
 
 // ─── LOCAL STORAGE (fallback offline) ────────────────────────────────────────
 // ─── LOCAL STORAGE ────────────────────────────────────────────────────────────
@@ -325,13 +390,15 @@ function purgeLegacyVentas() {
 
 // ─── FIREBASE LOAD ────────────────────────────────────────────────────────────
 async function loadFromFirebase() {
+  state._firebaseLoadStatus = 'loading';
+  state._inventoryLoadStatus = 'loading';
   showSyncStatus("Cargando…", "loading");
 
   // Limpiar ventas legacy de versiones anteriores (libera espacio en localStorage)
   purgeLegacyVentas();
 
   // Mostrar datos cacheados inmediatamente para que la UI nunca quede en blanco
-  loadLocal();
+  const hasLocalInventory = loadLocal();
 
   try {
     // data/main — solo inventario e importLog (sin ventas → evita límite 1MB)
@@ -341,6 +408,9 @@ async function loadFromFirebase() {
       state.inventario = p.inventario  || {};
       state.importLog  = p.importLog   || [];
       state._mainVersion = p.updatedAt || null; // para optimistic locking en save()
+      state._inventoryLoadStatus = mainSnap.metadata.fromCache ? 'unverified' : 'synced';
+    } else {
+      state._inventoryLoadStatus = hasLocalInventory ? 'unverified' : 'synced';
     }
 
     // Ventas: solo el rango seleccionado (por defecto últimos 30 días)
@@ -369,8 +439,11 @@ async function loadFromFirebase() {
     await loadKardex();
 
     saveLocal();
+    state._firebaseLoadStatus = 'synced';
     showSyncStatus("Sincronizado ✓", "ok");
   } catch(e) {
+    state._firebaseLoadStatus = 'error';
+    state._inventoryLoadStatus = 'unverified';
     showSyncStatus(e.code === 'permission-denied'
       ? '⚠ Permiso denegado — datos locales'
       : '⚠ Sin conexión — datos locales', 'error');
@@ -391,6 +464,13 @@ async function loadFromFirebase() {
 // state._mainVersion guarda el `updatedAt` con el que se cargó la última vez.
 
 async function save() {
+  try {
+    completarArticuloIds(state.inventario);
+  } catch(e) {
+    showSyncStatus('⚠ Inventario inválido — guardado cancelado', 'error');
+    console.error('[save] No se pudieron validar los articuloId:', e.message);
+    return false;
+  }
   saveLocal();
   showSyncStatus('Guardando…', 'loading');
   try {
@@ -524,17 +604,21 @@ function ultimaImportacionId() {
   }, '');
 }
 
-function articuloEnUltimaImportacion(item) {
+function filtrarArticulosPorUltimaImportacion(items, incluir) {
   const batchId = ultimaImportacionId();
-  if (!batchId) return !item.sinMovimiento;
-  if (item.ultimaImportacionId === batchId) return true;
-  // Compatibilidad con datos previos a la marca por articulo.
-  return [...(state.ventasAll || []), ...(state.ventas || [])]
-    .some(v => v.codigo === item.codigo && v._batchId === batchId);
-}
+  if (!batchId) return items.filter(item => !item.sinMovimiento === incluir);
 
-function articuloSinMovimientoEnUltimaImportacion(item) {
-  return !articuloEnUltimaImportacion(item);
+  const codigosEnLote = new Set();
+  for (const ventas of [state.ventasAll || [], state.ventas || []]) {
+    for (const venta of ventas) {
+      if (venta._batchId === batchId) codigosEnLote.add(venta.codigo);
+    }
+  }
+
+  return items.filter(item => {
+    const incluido = item.ultimaImportacionId === batchId || codigosEnLote.has(item.codigo);
+    return incluido === incluir;
+  });
 }
 
 // Simple fuzzy similarity (Dice bigrams)
@@ -782,7 +866,7 @@ function renderDashboard() {
   }, 0);
   document.getElementById('m-ventas').textContent = ventasNetasCant;
   const low=items.filter(i=>{const e=getEstado(i);return e==='low'||e==='out';});
-  const missing=items.filter(articuloSinMovimientoEnUltimaImportacion);
+  const missing=filtrarArticulosPorUltimaImportacion(items, false);
   document.getElementById('m-low').textContent=low.length;
   document.getElementById('m-missing').textContent=missing.length;
   const last=state.importLog[state.importLog.length-1];
@@ -1060,7 +1144,7 @@ function renderInventarioTable() {
   let items=inventarioActivo();
   if(q) items=items.filter(i=>i.codigo.toLowerCase().includes(q)||i.nombre.toLowerCase().includes(q));
   if(f) items=items.filter(i=>getEstado(i)===f);
-  if(fUltimos==='last') items=items.filter(articuloEnUltimaImportacion);
+  if(fUltimos==='last') items=filtrarArticulosPorUltimaImportacion(items, true);
   const tbody=document.getElementById('inventario-tbody');
   const pagination=document.getElementById('inventario-pagination');
   if(!items.length){
@@ -1143,8 +1227,15 @@ function confirmBDImport(){
     const stock=iStock>=0?(parseFloat(row[iStock])||0):0;
     const umbral=iUmbral>=0?(parseFloat(row[iUmbral])||10):10;
     const codigoProveedor=iCodigoProveedor>=0?String(row[iCodigoProveedor]??'').trim():'';
-    if(!state.inventario[cod]){state.inventario[cod]={codigo:cod,nombre:nom,codigoProveedor:codigoProveedor||codigoProveedorPredeterminado(cod),stockInicial:stock,vendido:0,umbral,sinMovimiento:false};added++;}
-    else{state.inventario[cod].nombre=nom;state.inventario[cod].stockInicial=stock;state.inventario[cod].umbral=umbral;if(codigoProveedor)state.inventario[cod].codigoProveedor=codigoProveedor;else if(!String(state.inventario[cod].codigoProveedor||'').trim())state.inventario[cod].codigoProveedor=codigoProveedorPredeterminado(cod);updated++;}
+    if(!state.inventario[cod]){
+      state.inventario[cod]={codigo:cod,articuloId:nuevoArticuloId(),nombre:nom,codigoProveedor:codigoProveedor||codigoProveedorPredeterminado(cod),stockInicial:stock,vendido:0,umbral,sinMovimiento:false};
+      added++;
+    } else {
+      state.inventario[cod].nombre=nom;state.inventario[cod].stockInicial=stock;state.inventario[cod].umbral=umbral;
+      if(codigoProveedor)state.inventario[cod].codigoProveedor=codigoProveedor;
+      else if(!String(state.inventario[cod].codigoProveedor||'').trim())state.inventario[cod].codigoProveedor=codigoProveedorPredeterminado(cod);
+      updated++;
+    }
   });
   save();
   alert(`Base de datos actualizada: ${added} artículos nuevos, ${updated} actualizados.`);
@@ -1437,7 +1528,7 @@ function proceedToMissing(){
     if(res.action==='add'){
       const stock=parseInt(document.getElementById(`add-stock-${idx}`)?.value)||0;
       const codigoProveedor=(document.getElementById(`add-codigo-proveedor-${idx}`)?.value||'').trim();
-      state.inventario[u.cod]={codigo:u.cod,nombre:u.nom,codigoProveedor:codigoProveedor||codigoProveedorPredeterminado(u.cod),stockInicial:stock,vendido:0,umbral:10,sinMovimiento:false};
+      state.inventario[u.cod]={codigo:u.cod,articuloId:nuevoArticuloId(),nombre:u.nom,codigoProveedor:codigoProveedor||codigoProveedorPredeterminado(u.cod),stockInicial:stock,vendido:0,umbral:10,sinMovimiento:false};
     } else if(res.action==='match'){
       const newName=(document.getElementById(`rename-input-${idx}`)?.value||'').trim();
       if(newName) state.inventario[res.matchCod].nombre=newName;
@@ -1648,7 +1739,7 @@ function saveArticle(){
   if(!Number.isFinite(stock)||!Number.isFinite(umbral)){alert('Stock y umbral deben ser números válidos.');return;}
 
   state.inventario[cod]={
-    codigo:cod, articuloId: generarUUID(), nombre:nom, codigoProveedor,
+    codigo:cod, articuloId: nuevoArticuloId(), nombre:nom, codigoProveedor,
     stockInicial:stock, vendido:0, umbral, sinMovimiento:false, proveedor, altaRotacion
   };
   save();closeModal();renderBDTable();renderDashboard();
@@ -1823,8 +1914,9 @@ const InventoryService = (() => {
    */
   async function set(item) {
     if (!item?.codigo) { console.error('[InventoryService.set] artículo sin código'); return; }
+    const idActual = state.inventario[item.codigo]?.articuloId;
+    if (idActual) item.articuloId = idActual;
     state.inventario[item.codigo] = item;
-    saveLocal();
     await _persist();
   }
 
@@ -1834,8 +1926,12 @@ const InventoryService = (() => {
    */
   async function setMany(items) {
     if (!Array.isArray(items) || !items.length) return;
-    items.forEach(item => { if (item?.codigo) state.inventario[item.codigo] = item; });
-    saveLocal();
+    items.forEach(item => {
+      if (!item?.codigo) return;
+      const idActual = state.inventario[item.codigo]?.articuloId;
+      if (idActual) item.articuloId = idActual;
+      state.inventario[item.codigo] = item;
+    });
     await _persist();
   }
 
@@ -1845,8 +1941,10 @@ const InventoryService = (() => {
    */
   async function update(cod, patch) {
     if (!state.inventario[cod]) { console.warn('[InventoryService.update] artículo no encontrado:', cod); return; }
-    Object.assign(state.inventario[cod], patch);
-    saveLocal();
+    const item = state.inventario[cod];
+    const idActual = item.articuloId;
+    Object.assign(item, patch);
+    if (idActual) item.articuloId = idActual;
     await _persist();
   }
 
@@ -1857,7 +1955,6 @@ const InventoryService = (() => {
   async function remove(cod) {
     if (!state.inventario[cod]) return;
     delete state.inventario[cod];
-    saveLocal();
     await _persist();
   }
 
@@ -1867,6 +1964,8 @@ const InventoryService = (() => {
   async function _persist() {
     showSyncStatus('Guardando…', 'loading');
     try {
+      completarArticuloIds(state.inventario);
+      saveLocal();
       await fbCol('data').doc('main').set({
         inventario: state.inventario,
         importLog:  state.importLog,
@@ -1997,7 +2096,15 @@ async function restoreSnapshot(id){
     showSyncStatus('Restaurando…','loading');
     const doc = await fbCol('snapshots').doc(id).get();
     if(!doc.exists){ alert('No se pudo encontrar la versión en Firebase.'); return; }
-    state.inventario = doc.data().inventario || {};
+    const inventarioActual = state.inventario;
+    const inventarioRestaurado = doc.data().inventario || {};
+    Object.entries(inventarioRestaurado).forEach(([codigo, item]) => {
+      if (item && !ARTICULO_ID_UUID_RE.test(item.articuloId || '') &&
+          ARTICULO_ID_UUID_RE.test(inventarioActual[codigo]?.articuloId || '')) {
+        item.articuloId = inventarioActual[codigo].articuloId;
+      }
+    });
+    state.inventario = inventarioRestaurado;
     await save();
     renderDashboard();
     renderBDTable();
@@ -2275,7 +2382,7 @@ Ingresá el código para este artículo:`,
   // Create article
   state.inventario[codFinal] = {
     codigo: codFinal,
-    articuloId: generarUUID(),
+    articuloId: nuevoArticuloId(),
     nombre,
     codigoProveedor,
     proveedor: provNombre || '',
@@ -2924,6 +3031,7 @@ let kardexLoadingMore = false;
 
 // Carga la PRIMERA página — comportamiento visible idéntico al actual.
 async function loadKardex() {
+  state._kardexCoverage = 'unverified';
   try {
     const docs = await fbCol('kardex').orderBy('ts', 'desc').limit(KARDEX_BATCH).get();
     state.kardex = [];
@@ -2933,6 +3041,7 @@ async function loadKardex() {
     state._kardexCursor  = docs.docs.length ? docs.docs[docs.docs.length - 1] : null;
     state._kardexHasMore = docs.docs.length === KARDEX_BATCH;
     state._kardexUsesOrderBy = true;
+    state._kardexCoverage = state._kardexHasMore ? 'incomplete' : 'complete';
   } catch(e) {
     // índice no creado aún — fallback sin orden (sin paginación cursor, ya que
     // sin orderBy no hay un cursor estable)
@@ -2944,9 +3053,11 @@ async function loadKardex() {
       state._kardexCursor = null;
       state._kardexHasMore = false;
       state._kardexUsesOrderBy = false;
+      state._kardexCoverage = docs.docs.length === KARDEX_BATCH ? 'incomplete' : 'complete';
     } catch(e2) {
       state.kardex = [];
       state._kardexHasMore = false;
+      state._kardexCoverage = 'unverified';
       console.warn('[kardex] load failed:', e2.message);
     }
   }
@@ -2971,6 +3082,7 @@ async function loadKardexMore() {
     docs.forEach(d => state.kardex.push({ id: d.id, ...d.data() }));
     state._kardexCursor  = docs.docs.length ? docs.docs[docs.docs.length - 1] : state._kardexCursor;
     state._kardexHasMore = docs.docs.length === KARDEX_BATCH;
+    state._kardexCoverage = state._kardexHasMore ? 'incomplete' : 'complete';
     showSyncStatus('Sincronizado ✓', 'ok');
     return docs.docs.length > 0;
   } catch(e) {
@@ -3786,6 +3898,14 @@ async function cambiarCodigoArticulo(codActual) {
 
 let _ultimoDiagnostico = null;
 
+const DIAG_STATUS = Object.freeze({
+  ok: { label: 'OK', icon: 'circle-check', color: 'var(--green)', text: 'var(--green-text)', background: 'var(--green-bg)' },
+  finding: { label: 'Hallazgo', icon: 'alert-triangle', color: 'var(--red)', text: 'var(--red-text)', background: 'var(--red-bg)' },
+  incomplete: { label: 'Incompleto', icon: 'clock', color: 'var(--orange)', text: 'var(--orange-text)', background: 'var(--orange-bg)' },
+  unverified: { label: 'No verificado', icon: 'help-circle', color: 'var(--text-secondary)', text: 'var(--text-secondary)', background: 'var(--bg-secondary)' },
+  informative: { label: 'Informativo', icon: 'info-circle', color: 'var(--text-secondary)', text: 'var(--text-secondary)', background: 'var(--bg-secondary)' },
+});
+
 async function ejecutarDiagnostico() {
   const t0 = performance.now();
   document.getElementById('diag-results').innerHTML =
@@ -3793,15 +3913,32 @@ async function ejecutarDiagnostico() {
   document.getElementById('diag-summary').style.display = 'none';
 
   const checks = [];
-  const add = (nombre, ok, cantidad, detalle, solucion, restoreCodigos) =>
-    checks.push({ nombre, ok, cantidad, detalle, solucion, restoreCodigos: restoreCodigos || null });
+  const add = (nombre, estado, cantidad, detalle, solucion, restoreCodigos) =>
+    checks.push({ nombre, estado, cantidad, detalle, solucion, restoreCodigos: restoreCodigos || null });
+  const datosSincronizados = state._firebaseLoadStatus === 'synced' &&
+    state._inventoryLoadStatus === 'synced';
+  const estadoInventario = hallazgo => !datosSincronizados
+    ? 'unverified'
+    : hallazgo ? 'finding' : 'ok';
+  const prefijoDatos = datosSincronizados ? '' : 'Datos no sincronizados: solo se pudo revisar la caché local. ';
+  const solucionDatosNoVerificados = 'Verificar la conexión y volver a ejecutar el diagnóstico.';
 
   // 1. Artículos sin UUID
   const todos = Object.values(state.inventario);
-  const sinUUID = todos.filter(i => !i.articuloId);
-  add('Artículos sin UUID (articuloId)', sinUUID.length === 0, sinUUID.length,
-    sinUUID.length ? sinUUID.slice(0,10).map(i=>i.codigo).join(', ') : 'Todos los artículos tienen identificador interno.',
-    'Recargar la app — la migración automática los asigna al iniciar sesión.');
+  const idsVistos = new Set();
+  const idsConProblemas = todos.filter(item => {
+    const id = typeof item.articuloId === 'string' ? item.articuloId.toLowerCase() : '';
+    if (!ARTICULO_ID_UUID_RE.test(id) || idsVistos.has(id)) return true;
+    idsVistos.add(id);
+    return false;
+  });
+  add('UUID ausentes, inválidos o duplicados', estadoInventario(idsConProblemas.length > 0), idsConProblemas.length,
+    prefijoDatos + (idsConProblemas.length
+      ? `${idsConProblemas.slice(0,10).map(i=>i.codigo).join(', ')}${idsConProblemas.length > 10 ? ' (muestra de 10)' : ''}.`
+      : 'Todos los artículos tienen un UUID v4 único.'),
+    datosSincronizados
+      ? 'Recargar la app — la migración v5 completa o corrige los UUID automáticamente.'
+      : solucionDatosNoVerificados);
 
   // 2. Códigos duplicados (espacios/mayúsculas distintas que colisionan)
   const normCods = {};
@@ -3810,87 +3947,170 @@ async function ejecutarDiagnostico() {
     normCods[norm] = (normCods[norm]||0) + 1;
   });
   const dupCods = Object.entries(normCods).filter(([,n]) => n > 1);
-  add('Códigos potencialmente duplicados', dupCods.length === 0, dupCods.length,
-    dupCods.length ? dupCods.map(([c])=>c).join(', ') : 'Sin colisiones detectadas.',
-    'Revisar manualmente y unificar con "Cambiar código".');
+  add('Códigos potencialmente duplicados', estadoInventario(dupCods.length > 0), dupCods.length,
+    prefijoDatos + (dupCods.length
+      ? `${dupCods.slice(0,10).map(([c])=>c).join(', ')}${dupCods.length > 10 ? ' (muestra de 10)' : ''}.`
+      : 'Sin colisiones detectadas.'),
+    datosSincronizados
+      ? 'Revisar manualmente y unificar con "Cambiar código".'
+      : solucionDatosNoVerificados);
 
   // 3. Documentos incompletos (faltan campos esperados)
   const incompletos = todos.filter(i =>
     typeof i.codigo !== 'string' || typeof i.nombre !== 'string' ||
     typeof i.stockInicial !== 'number' || typeof i.vendido !== 'number'
   );
-  add('Artículos con estructura incompleta', incompletos.length === 0, incompletos.length,
-    incompletos.length ? incompletos.slice(0,10).map(i=>i.codigo||'(sin código)').join(', ') : 'Estructura correcta en todos.',
-    'Editar manualmente el artículo para completar campos faltantes.');
+  add('Artículos con estructura incompleta', estadoInventario(incompletos.length > 0), incompletos.length,
+    prefijoDatos + (incompletos.length
+      ? `${incompletos.slice(0,10).map(i=>i.codigo||'(sin código)').join(', ')}${incompletos.length > 10 ? ' (muestra de 10)' : ''}.`
+      : 'Estructura correcta en todos.'),
+    datosSincronizados
+      ? 'Editar manualmente el artículo para completar campos faltantes.'
+      : solucionDatosNoVerificados);
 
-  // 4. Stock negativo
+  // 4. Stock negativo — revisión manual, no se considera fallo del sistema
   const stockNeg = todos.filter(i => (i.stockInicial - i.vendido) < 0);
-  add('Artículos con stock negativo', stockNeg.length === 0, stockNeg.length,
-    stockNeg.length ? stockNeg.map(i=>`${i.codigo} (${i.stockInicial - i.vendido})`).join(', ') : 'Ningún artículo en negativo.',
-    'Registrar un Ajuste de conteo físico para corregir.');
+  add('Revisión manual de stocks negativos', 'informative', stockNeg.length,
+    `${prefijoDatos}${stockNeg.length
+      ? `${stockNeg.length} artículo(s) con stock negativo.`
+      : 'No se detectaron artículos con stock negativo.'} Es una revisión física manual, no un fallo del sistema.`,
+    '—');
 
   // 5. Movimientos de kardex huérfanos (artículo ya no existe en inventario)
   const codigosValidos = new Set(todos.map(i => i.codigo));
   const kardexHuerfanos = state.kardex.filter(m => m.articulo?.codigo && !codigosValidos.has(m.articulo.codigo));
-  add('Movimientos de Kardex huérfanos (sin artículo)', kardexHuerfanos.length === 0, kardexHuerfanos.length,
-    kardexHuerfanos.length ? `${kardexHuerfanos.length} movimiento(s) referencian códigos que ya no existen (puede ser normal si el artículo fue eliminado físicamente en el pasado, antes del soft delete).` : 'Sin huérfanos en la muestra cargada.',
-    'Revisar manualmente en Kardex filtrando por esos códigos.');
+  const coberturaKardex = state._kardexCoverage || (state._kardexHasMore ? 'incomplete' : 'unverified');
+  const estadoHuerfanos = !datosSincronizados || coberturaKardex === 'unverified'
+    ? 'unverified'
+    : kardexHuerfanos.length
+      ? 'finding'
+      : coberturaKardex === 'incomplete' ? 'incomplete' : 'ok';
+  const solucionHuerfanos = estadoHuerfanos === 'finding'
+    ? 'Revisar manualmente en Kardex filtrando por esos códigos.'
+    : estadoHuerfanos === 'incomplete'
+      ? state._kardexUsesOrderBy
+        ? 'Cargar las páginas restantes desde la pestaña Kardex para completar la revisión.'
+        : 'Resolver la consulta ordenada de Firestore y recargar para habilitar la paginación.'
+      : estadoHuerfanos === 'unverified' ? solucionDatosNoVerificados : '—';
+  add('Movimientos de Kardex huérfanos (sin artículo)', estadoHuerfanos, kardexHuerfanos.length,
+    `${prefijoDatos}${kardexHuerfanos.length
+      ? `${kardexHuerfanos.length} movimiento(s) referencian códigos que no están en inventario (puede corresponder a artículos eliminados físicamente).`
+      : 'Sin huérfanos detectados en los movimientos revisados.'}${kardexHuerfanos.length ? ` Códigos: ${[...new Set(kardexHuerfanos.slice(0,10).map(m=>m.articulo.codigo))].join(', ')}${kardexHuerfanos.length > 10 ? ' (muestra de 10)' : ''}.` : ''}`,
+    solucionHuerfanos);
 
-  // 6. Diferencias entre inventario y kardex (suma de deltas vs vendido/stock)
-  const kardexPorCodigo = {};
-  state.kardex.forEach(m => {
-    const c = m.articulo?.codigo; if (!c) return;
-    kardexPorCodigo[c] = (kardexPorCodigo[c]||0) + (m.delta||0);
-  });
-  // Esta verificación es solo orientativa: el kardex cargado en memoria puede ser
-  // una página parcial (ver paginación), así que no siempre va a coincidir exacto.
-  add('Cobertura de Kardex cargado en memoria', true, state.kardex.length,
-    `${state.kardex.length} movimiento(s) cargados${state._kardexHasMore ? ' (hay más disponibles — usar "Cargar más" en Kardex)' : ' (todos los disponibles)'}.`,
-    state._kardexHasMore ? 'Cargar páginas adicionales desde la pestaña Kardex para un análisis completo.' : '—');
+  // 6. Cobertura de los movimientos de Kardex cargados
+  const estadoCoberturaKardex = coberturaKardex === 'complete'
+    ? 'ok'
+    : coberturaKardex === 'incomplete' ? 'incomplete' : 'unverified';
+  const detalleCoberturaKardex = coberturaKardex === 'complete'
+    ? `${state.kardex.length} movimiento(s) cargados; la consulta alcanzó el final del historial.`
+    : coberturaKardex === 'incomplete'
+      ? state._kardexUsesOrderBy
+        ? `${state.kardex.length} movimiento(s) cargados; quedan páginas sin revisar.`
+        : `${state.kardex.length} movimiento(s) cargados en modo de respaldo; no se pudo confirmar si hay más historial.`
+      : 'No se pudo confirmar la carga completa del Kardex.';
+  add('Cobertura de Kardex cargado en memoria', estadoCoberturaKardex, state.kardex.length,
+    detalleCoberturaKardex,
+    coberturaKardex !== 'incomplete' ? '—' : state._kardexUsesOrderBy
+      ? 'Cargar las páginas restantes desde la pestaña Kardex para completar la revisión.'
+      : 'Resolver la consulta ordenada de Firestore y recargar para habilitar la paginación.');
 
   // 7. Migraciones pendientes
-  let migracionesPendientes = 0;
   try {
     const metaSnap = await fbCol('data').doc('meta').get();
     const version = metaSnap.exists ? (metaSnap.data().schemaVersion || 1) : 1;
-    migracionesPendientes = MIGRACIONES.filter(m => m.version > version).length;
-    add('Migraciones de esquema pendientes', migracionesPendientes === 0, migracionesPendientes,
-      migracionesPendientes ? `Versión actual: ${version}, última disponible: ${SCHEMA_VERSION_ACTUAL}.` : `Esquema al día (v${version}).`,
-      'Recargar la app — las migraciones corren automáticamente al iniciar sesión.');
+    const migracionesPendientes = MIGRACIONES.filter(m => m.version > version).length;
+    const metaDesdeCache = metaSnap.metadata && metaSnap.metadata.fromCache;
+    if (metaDesdeCache) {
+      add('Migraciones de esquema pendientes', 'unverified', null,
+        `La versión del esquema v${version} proviene de caché local y no se pudo confirmar con Firestore.`,
+        solucionDatosNoVerificados);
+    } else if (version > SCHEMA_VERSION_ACTUAL) {
+      add('Migraciones de esquema pendientes', 'unverified', null,
+        `La base usa el esquema v${version}, más nuevo que esta aplicación (v${SCHEMA_VERSION_ACTUAL}).`,
+        'Actualizar la aplicación antes de operar con este esquema.');
+    } else {
+      add('Migraciones de esquema pendientes', migracionesPendientes ? 'finding' : 'ok', migracionesPendientes,
+        migracionesPendientes
+          ? `Versión actual: ${version}; última disponible: ${SCHEMA_VERSION_ACTUAL}.`
+          : `Esquema al día (v${version}).`,
+        'Recargar la app — las migraciones corren automáticamente al iniciar sesión.');
+    }
   } catch(e) {
-    add('Migraciones de esquema pendientes', true, 0, 'No se pudo verificar (sin conexión).', '—');
+    add('Migraciones de esquema pendientes', 'unverified', null,
+      `No se pudo leer la versión del esquema (${e.code || 'error de lectura'}).`,
+      'Verificar la conexión y volver a ejecutar el diagnóstico.');
   }
 
   // 8. Artículos eliminados (soft delete) — informativo, con accesos de restauración
   const eliminados = todos.filter(i => i.eliminado);
-  add('Artículos eliminados (soft delete)', true, eliminados.length,
-    eliminados.length ? `${eliminados.length} artículo(s) marcados como eliminados, ocultos de listados pero recuperables.` : 'Sin artículos eliminados.',
+  add('Artículos eliminados (soft delete)', 'informative', eliminados.length,
+    `${prefijoDatos}${eliminados.length
+      ? `${eliminados.length} artículo(s) marcados como eliminados, ocultos de listados pero recuperables.`
+      : 'Sin artículos eliminados.'}${eliminados.length > 30 ? ' Se muestran botones de restauración para los primeros 30.' : ''}`,
     '—',
-    eliminados.length ? eliminados.slice(0,30).map(i=>i.codigo) : null // códigos para botones de restaurar
+    eliminados.length ? eliminados.slice(0,30).map(i=>i.codigo) : null
   );
 
-  // 9. Colecciones Sandbox — existencia e independencia
-  let sandboxInfo = 'No verificado';
+  // 9. Sandbox — comprueba la ruta activa y lee ambos documentos sin escribir
   try {
-    const sbMain = await fbDb.collection('sandbox_data').doc('main').get();
-    sandboxInfo = sbMain.exists
-      ? `Sandbox tiene datos propios (${Object.keys(sbMain.data().inventario||{}).length} artículos) — aislado correctamente.`
-      : 'Sandbox aún no fue inicializado (normal si nunca se usó).';
-  } catch(e) { sandboxInfo = 'No se pudo verificar Sandbox.'; }
-  add('Estado de colecciones Sandbox', true, 0, sandboxInfo, '—');
+    const sandboxMode = isSandboxMode();
+    const expectedPath = sandboxMode ? 'sandbox_data' : 'data';
+    const productionRef = fbCol('data', false);
+    const sandboxRef = fbCol('data', true);
+    const activePath = fbCol('data').path;
+    const [productionSnap, sandboxSnap] = await Promise.all([
+      productionRef.doc('main').get(),
+      sandboxRef.doc('main').get(),
+    ]);
+    const rutaCorrecta = productionRef.path === 'data' &&
+      sandboxRef.path === 'sandbox_data' &&
+      activePath === expectedPath &&
+      productionRef.path !== sandboxRef.path;
+    const cantidadSandbox = sandboxSnap.exists
+      ? Object.keys(sandboxSnap.data().inventario || {}).length
+      : 0;
+    const docsDesdeCache = (productionSnap.metadata && productionSnap.metadata.fromCache) ||
+      (sandboxSnap.metadata && sandboxSnap.metadata.fromCache);
+    const detalleSandbox = `fbCol("data", false) → ${productionRef.path}; ` +
+      `fbCol("data", true) → ${sandboxRef.path}; ` +
+      `modo actual (${sandboxMode ? 'Sandbox' : 'Producción'}) → ${activePath}. ` +
+      `data/main: ${productionSnap.exists ? 'existe' : 'no existe'}; ` +
+      `sandbox_data/main: ${sandboxSnap.exists ? `existe (${cantidadSandbox} artículos)` : 'no existe'}. ` +
+      `${docsDesdeCache ? 'Lecturas desde caché local.' : 'Lecturas confirmadas con Firestore.'} ` +
+      'Prueba de solo lectura: valida el ruteo, no ejecuta escrituras de prueba.';
+    const estadoSandbox = !rutaCorrecta
+      ? 'finding'
+      : docsDesdeCache ? 'unverified' : 'incomplete';
+    add('Ruta y datos de Sandbox', estadoSandbox, docsDesdeCache ? null : cantidadSandbox,
+      detalleSandbox,
+      rutaCorrecta
+        ? docsDesdeCache
+          ? solucionDatosNoVerificados
+          : 'El ruteo coincide con ambos modos. La separación de escrituras debe validarse con una prueba controlada en Sandbox.'
+        : `La ruta activa no coincide con el modo esperado (${expectedPath}); revisar fbCol antes de operar.`);
+  } catch(e) {
+    add('Ruta y datos de Sandbox', 'unverified', null,
+      `No se pudieron leer ambas colecciones para comprobar el ruteo (${e.code || 'error de lectura'}).`,
+      'Verificar permisos y conexión, y volver a ejecutar el diagnóstico.');
+  }
 
   // 10. Reglas de integridad: artículos con umbral/stock no numéricos válidos
   const reglasIncumplidas = todos.filter(i =>
     !Number.isFinite(i.stockInicial) || !Number.isFinite(i.vendido) || !Number.isFinite(i.umbral) ||
     i.stockInicial < 0 || i.umbral < 0
   );
-  add('Reglas de integridad numérica', reglasIncumplidas.length === 0, reglasIncumplidas.length,
-    reglasIncumplidas.length ? reglasIncumplidas.slice(0,10).map(i=>i.codigo).join(', ') : 'Todos los valores numéricos son válidos.',
-    'Editar el artículo y corregir manualmente el campo inválido.');
+  add('Reglas de integridad numérica', estadoInventario(reglasIncumplidas.length > 0), reglasIncumplidas.length,
+    prefijoDatos + (reglasIncumplidas.length
+      ? `${reglasIncumplidas.slice(0,10).map(i=>i.codigo).join(', ')}${reglasIncumplidas.length > 10 ? ' (muestra de 10)' : ''}.`
+      : 'Todos los valores numéricos son válidos.'),
+    datosSincronizados
+      ? 'Editar el artículo y corregir manualmente el campo inválido.'
+      : solucionDatosNoVerificados);
 
-  // 11. Modo actual (Sandbox/Producción) — confirmación de aislamiento
-  add('Modo de trabajo actual', true, 0,
-    isSandboxMode() ? '🧪 Trabajando en SANDBOX — los cambios no afectan producción.' : '🏭 Trabajando en PRODUCCIÓN.',
+  // 11. Modo actual según la configuración local
+  add('Modo de trabajo actual', 'ok', null,
+    isSandboxMode() ? 'Trabajando en Sandbox.' : 'Trabajando en Producción.',
     '—');
 
   const t1 = performance.now();
@@ -3902,38 +4122,45 @@ async function ejecutarDiagnostico() {
 }
 
 function renderDiagnostico(diag) {
-  const errores = diag.checks.filter(c => !c.ok);
-  const ok = diag.checks.filter(c => c.ok);
-
   document.getElementById('diag-last-run').textContent = `Último diagnóstico: ${diag.fecha}`;
   document.getElementById('diag-exec-time').textContent = `Tiempo de ejecución: ${diag.tiempoMs} ms`;
 
   const summary = document.getElementById('diag-summary');
   summary.style.display = 'flex';
   summary.style.cssText = 'display:flex;gap:12px;flex-wrap:wrap;margin-bottom:1rem';
-  summary.innerHTML = `
-    <div style="flex:1;min-width:140px;background:${errores.length ? 'var(--red-bg)' : 'var(--green-bg)'};border-radius:var(--radius);padding:12px;text-align:center">
-      <div style="font-size:24px;font-weight:600;color:${errores.length ? 'var(--red-text)' : 'var(--green-text)'}">${errores.length}</div>
-      <div style="font-size:11px;color:var(--text-secondary)">verificaciones con hallazgos</div>
-    </div>
-    <div style="flex:1;min-width:140px;background:var(--green-bg);border-radius:var(--radius);padding:12px;text-align:center">
-      <div style="font-size:24px;font-weight:600;color:var(--green-text)">${ok.length}</div>
-      <div style="font-size:11px;color:var(--text-secondary)">verificaciones OK</div>
+  const estadosResumen = [
+    ['finding', 'Hallazgos'],
+    ['ok', 'OK'],
+    ['incomplete', 'Incompletos'],
+    ['unverified', 'No verificados'],
+    ['informative', 'Informativos'],
+  ];
+  summary.innerHTML = estadosResumen.map(([estado, etiqueta]) => {
+    const meta = DIAG_STATUS[estado];
+    const cantidad = diag.checks.filter(c => c.estado === estado).length;
+    return `<div style="flex:1;min-width:120px;background:${meta.background};border-radius:var(--radius);padding:12px;text-align:center">
+      <div style="font-size:24px;font-weight:600;color:${meta.text}">${cantidad}</div>
+      <div style="font-size:11px;color:var(--text-secondary)">${etiqueta}</div>
     </div>`;
+  }).join('');
 
-  document.getElementById('diag-results').innerHTML = diag.checks.map(c => `
-    <div style="border:1px solid var(--border);border-left:3px solid ${c.ok?'var(--green)':'var(--red)'};border-radius:var(--radius);padding:.85rem 1rem;margin-bottom:8px">
+  document.getElementById('diag-results').innerHTML = diag.checks.map(c => {
+    const meta = DIAG_STATUS[c.estado] || DIAG_STATUS.unverified;
+    return `
+    <div style="border:1px solid var(--border);border-left:3px solid ${meta.color};border-radius:var(--radius);padding:.85rem 1rem;margin-bottom:8px">
       <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
-        <i class="ti ti-${c.ok?'circle-check':'alert-triangle'}" style="color:${c.ok?'var(--green-text)':'var(--red-text)'}"></i>
+        <i class="ti ti-${meta.icon}" style="color:${meta.text}"></i>
         <strong style="font-size:13px">${esc(c.nombre)}</strong>
-        ${c.cantidad ? `<span style="margin-left:auto;font-size:12px;color:var(--text-secondary)">${c.cantidad}</span>` : ''}
+        <span style="font-size:10px;padding:2px 6px;border-radius:4px;background:${meta.background};color:${meta.text}">${meta.label}</span>
+        ${c.cantidad !== null && c.cantidad !== undefined ? `<span style="margin-left:auto;font-size:12px;color:var(--text-secondary)">${c.cantidad}</span>` : ''}
       </div>
       <div style="font-size:12px;color:var(--text-secondary);margin-left:24px">${esc(c.detalle)}</div>
-      ${!c.ok && c.solucion !== '—' ? `<div style="font-size:11px;color:var(--orange);margin-left:24px;margin-top:4px"><i class="ti ti-bulb"></i> ${esc(c.solucion)}</div>` : ''}
+      ${!['ok', 'informative'].includes(c.estado) && c.solucion && c.solucion !== '—' ? `<div style="font-size:11px;color:var(--orange);margin-left:24px;margin-top:4px"><i class="ti ti-bulb"></i> ${esc(c.solucion)}</div>` : ''}
       ${c.restoreCodigos ? `<div style="margin-left:24px;margin-top:6px;display:flex;flex-wrap:wrap;gap:4px">
         ${c.restoreCodigos.map(cod => `<button onclick="restaurarArticulo('${esc(cod)}')" style="font-size:10px;padding:2px 8px"><i class="ti ti-arrow-back-up"></i> ${esc(cod)}</button>`).join('')}
       </div>` : ''}
-    </div>`).join('');
+    </div>`;
+  }).join('');
 }
 
 function renderDiagnosticoView() {
@@ -3943,11 +4170,11 @@ function renderDiagnosticoView() {
 function exportarDiagnostico() {
   if (!_ultimoDiagnostico) return;
   const data = _ultimoDiagnostico.checks.map(c => ({
-    'Verificación': c.nombre, 'OK': c.ok ? 'Sí' : 'No', 'Cantidad': c.cantidad,
+    'Verificación': c.nombre, 'Estado': (DIAG_STATUS[c.estado] || DIAG_STATUS.unverified).label, 'Cantidad': c.cantidad,
     'Detalle': c.detalle, 'Solución sugerida': c.solucion,
   }));
   const ws = XLSX.utils.json_to_sheet(data);
-  ws['!cols'] = [{wch:35},{wch:6},{wch:10},{wch:50},{wch:40}];
+  ws['!cols'] = [{wch:35},{wch:16},{wch:10},{wch:60},{wch:55}];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Diagnóstico');
   const fecha = new Date().toLocaleDateString('es-AR').replace(/\//g,'-');

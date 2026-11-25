@@ -66,8 +66,9 @@ function setSandboxMode(on) {
  * en todo código nuevo. El código legacy con fbDb.collection() directo
  * sigue funcionando (apunta a producción) — se migra gradualmente.
  */
-function fbCol(name) {
-  const prefix = isSandboxMode() ? 'sandbox_' : '';
+// El modo explícito permite verificar ambos ruteos sin cambiar la preferencia local.
+function fbCol(name, sandboxMode = isSandboxMode()) {
+  const prefix = sandboxMode ? 'sandbox_' : '';
   return fbDb.collection(prefix + name);
 }
 function fbDocRef(name, id) {
