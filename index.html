@@ -67,6 +67,7 @@
   <button class="nav-btn" onclick="switchView('ajustes')"><i class="ti ti-scale"></i><span>Ajustes</span></button>
   <button class="nav-btn" onclick="switchView('kardex')"><i class="ti ti-list-details"></i><span>Kardex</span></button>
   <button class="nav-btn" onclick="switchView('diagnostico')"><i class="ti ti-stethoscope"></i><span>Diagnóstico</span></button>
+  <button class="nav-btn" onclick="switchView('muebles')"><i class="ti ti-armchair"></i><span>Muebles</span></button>
 </nav>
 
 <!-- DASHBOARD -->
@@ -647,6 +648,153 @@
   </div>
 </div>
 
+<!-- MUEBLES -->
+<div id="view-muebles" class="view">
+  <div class="card">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+      <div>
+        <div class="card-title" style="margin-bottom:4px">Trazabilidad de muebles</div>
+        <div style="font-size:12px;color:var(--text-secondary)">Asociá cada unidad física a un artículo existente. Las exportaciones incluyen el filtro actual y su historial.</div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button id="mueble-export-xlsx" onclick="exportarMueblesExcel()" title="Exporta el listado filtrado y su historial"><i class="ti ti-table-export"></i> Excel</button>
+        <button id="mueble-export-pdf" onclick="exportarMueblesPDF()" title="Abrí la impresión y elegí Guardar como PDF"><i class="ti ti-file-type-pdf"></i> PDF / imprimir</button>
+        <button class="primary" onclick="abrirFormularioMueble()"><i class="ti ti-plus"></i> Incorporar artículo</button>
+      </div>
+    </div>
+  </div>
+  <div id="muebles-load-error" class="alert alert-red"></div>
+  <div class="metric-grid">
+    <div class="metric"><div class="metric-label">Disponibles</div><div class="metric-value green" id="muebles-count-available">0</div></div>
+    <div class="metric"><div class="metric-label">Vendidos</div><div class="metric-value blue" id="muebles-count-sold">0</div></div>
+    <div class="metric"><div class="metric-label">No disponibles</div><div class="metric-value amber" id="muebles-count-unavailable">0</div></div>
+  </div>
+  <div class="search-row">
+    <input type="search" id="muebles-search" placeholder="Buscar por código, nombre o modelo…" oninput="renderMuebles()">
+    <select id="muebles-filter" onchange="renderMuebles()" aria-label="Filtrar muebles por disponibilidad">
+      <option value="">Todos los muebles</option>
+      <option value="available">Disponibles</option>
+      <option value="sold">Vendidos</option>
+      <option value="unavailable">No disponibles</option>
+    </select>
+  </div>
+  <div class="card table-wrap">
+    <table>
+      <thead><tr>
+        <th>Foto</th><th>Artículo</th><th>Estado</th><th>Medidas</th><th>Características</th><th>Acción</th>
+      </tr></thead>
+      <tbody id="muebles-tbody"></tbody>
+    </table>
+  </div>
+  <div id="mueble-editor" class="card" style="display:none">
+    <div class="card-title" id="mueble-editor-title">Incorporar mueble</div>
+    <input type="hidden" id="mueble-edit-id">
+    <div class="form-grid">
+      <div class="form-group">
+        <label for="mueble-articulo-select">Artículo de inventario</label>
+        <select id="mueble-articulo-select" style="width:100%"></select>
+        <div id="mueble-linked-article" style="display:none;font-size:12px;color:var(--text-secondary);margin-top:5px"></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label for="mueble-estado">Estado actual</label>
+          <select id="mueble-estado" style="width:100%">
+            <option value="disponible">Disponible</option>
+            <option value="entregado">Entregado</option>
+            <option value="vendido">Vendido</option>
+            <option value="reparacion">En reparación</option>
+            <option value="no_disponible">No disponible</option>
+          </select>
+          <div id="mueble-status-note" style="display:none;font-size:11px;color:var(--text-secondary);margin-top:5px">Registrá los cambios de estado desde el historial para conservar la trazabilidad.</div>
+        </div>
+        <div class="form-group">
+          <label for="mueble-unidad">Unidad de medida</label>
+          <select id="mueble-unidad" style="width:100%">
+            <option value="cm">Centímetros (cm)</option>
+            <option value="mm">Milímetros (mm)</option>
+            <option value="m">Metros (m)</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-row mueble-measure-grid">
+        <div class="form-group"><label for="mueble-alto">Alto</label><input id="mueble-alto" type="number" min="0" step="any"></div>
+        <div class="form-group"><label for="mueble-ancho">Ancho</label><input id="mueble-ancho" type="number" min="0" step="any"></div>
+        <div class="form-group"><label for="mueble-profundidad">Profundidad</label><input id="mueble-profundidad" type="number" min="0" step="any"></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label for="mueble-modelo">Modelo</label><input id="mueble-modelo" type="text" maxlength="100"></div>
+        <div class="form-group"><label for="mueble-material">Material</label><input id="mueble-material" type="text" maxlength="100"></div>
+        <div class="form-group"><label for="mueble-color">Color</label><input id="mueble-color" type="text" maxlength="60"></div>
+      </div>
+      <div class="form-group">
+        <label for="mueble-notas">Características / notas</label>
+        <textarea id="mueble-notas" maxlength="1000" rows="3" style="width:100%;resize:vertical"></textarea>
+      </div>
+      <div class="form-group">
+        <label for="mueble-image">Foto del mueble (máximo 5 MB)</label>
+        <input id="mueble-image" type="file" accept=".jpg,.jpeg,.png,.webp,.gif" style="display:block">
+        <img id="mueble-image-preview" alt="Vista previa del mueble" style="display:none;max-width:220px;max-height:160px;object-fit:contain;margin-top:8px;border-radius:var(--radius);border:1px solid var(--border)">
+      </div>
+    </div>
+    <div id="mueble-form-error" class="alert alert-red"></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:1rem">
+      <button onclick="cerrarFormularioMueble()">Cancelar</button>
+      <button class="primary" id="mueble-save-btn" onclick="guardarMueble()"><i class="ti ti-device-floppy"></i> Guardar ficha</button>
+    </div>
+  </div>
+  <div id="mueble-history" class="card" style="display:none">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:1rem">
+      <div class="card-title" style="margin:0">Historial · <span id="mueble-history-title"></span></div>
+      <button class="btn-sm" onclick="cerrarHistorialMueble()"><i class="ti ti-x"></i> Cerrar</button>
+    </div>
+    <div id="mueble-history-error" class="alert alert-red"></div>
+    <div class="form-grid" style="margin-bottom:1rem">
+      <div class="form-row">
+        <div class="form-group">
+          <label for="mueble-event-type">Movimiento</label>
+          <select id="mueble-event-type" onchange="actualizarFormularioMovimientoMueble()" style="width:100%">
+            <option value="entrega">Entregado</option>
+            <option value="devolucion">Devuelto</option>
+            <option value="venta_manual">Vendido manualmente</option>
+            <option value="cambio_estado">Cambiar estado</option>
+            <option value="nota">Agregar nota / ubicación</option>
+          </select>
+        </div>
+        <div class="form-group" id="mueble-event-state-group" style="display:none">
+          <label for="mueble-event-state">Nuevo estado</label>
+          <select id="mueble-event-state" style="width:100%">
+            <option value="disponible">Disponible</option>
+            <option value="entregado">Entregado</option>
+            <option value="vendido">Vendido</option>
+            <option value="reparacion">En reparación</option>
+            <option value="no_disponible">No disponible</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="mueble-event-date">Fecha del movimiento</label>
+          <input id="mueble-event-date" type="date" style="width:100%">
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label for="mueble-event-client-number">Número de cliente (opcional)</label><input id="mueble-event-client-number" type="text" maxlength="60"></div>
+        <div class="form-group"><label for="mueble-event-client-name">Nombre de cliente (opcional)</label><input id="mueble-event-client-name" type="text" maxlength="160"></div>
+        <div class="form-group"><label for="mueble-event-destination">Destino / ubicación (opcional)</label><input id="mueble-event-destination" type="text" maxlength="200"></div>
+      </div>
+      <div class="form-group">
+        <label for="mueble-event-notes">Observación (opcional)</label>
+        <textarea id="mueble-event-notes" maxlength="1000" rows="2" style="width:100%;resize:vertical"></textarea>
+      </div>
+      <div><button class="primary" id="mueble-event-save" onclick="registrarMovimientoManualMueble()"><i class="ti ti-plus"></i> Registrar movimiento</button></div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Fecha</th><th>Movimiento</th><th>Estado</th><th>Cliente</th><th>Destino / observación</th></tr></thead>
+        <tbody id="mueble-history-tbody"><tr><td colspan="5"><div class="empty">Cargando historial…</div></td></tr></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
 <!-- MODAL EDITAR VENTA -->
 <div id="edit-venta-modal" class="modal-backdrop" style="display:none">
   <div class="modal-box" style="max-width:520px">
@@ -756,11 +904,13 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
 
 <script src="assets/js/app.js"></script>
+<script src="assets/js/muebles.js"></script>
 
 <!-- Cargar la aplicación antes de registrar el callback de autenticación. -->
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-storage-compat.js"></script>
 <script src="assets/js/firebase.js"></script>
 </body>
 </html>

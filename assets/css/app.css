@@ -219,6 +219,12 @@ input[type="text"]:focus,input[type="number"]:focus,select:focus{border-color:va
 /* Snapshot panel */
 .snapshot-panel{background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-lg);padding:1.25rem;margin-bottom:1rem}
 .snapshot-item{display:flex;align-items:center;gap:10px;padding:9px 10px;border-bottom:1px solid var(--border);font-size:13px}
+.mueble-thumbnail,.mueble-no-image{width:58px;height:48px;object-fit:contain;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg-secondary);color:var(--text-hint)}
+.mueble-no-image .ti{font-size:20px}
+.mueble-code{font-family:var(--mono);font-size:11px;color:var(--text-secondary);margin-top:3px}
+.mueble-muted{font-size:12px;color:var(--text-hint)}
+.mueble-measure-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+@media(max-width:520px){.mueble-measure-grid{grid-template-columns:1fr}}
 .snapshot-item:last-child{border-bottom:none}
 .snapshot-date{font-family:var(--mono);font-size:11px;color:var(--text-secondary);flex-shrink:0;width:130px}
 .snapshot-desc{flex:1}

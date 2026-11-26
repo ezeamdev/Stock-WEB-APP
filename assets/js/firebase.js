@@ -8,6 +8,7 @@ firebase.initializeApp({
 });
 const fbAuth = firebase.auth();
 const fbDb  = firebase.firestore();
+const fbStorage = firebase.storage();
 const fbProvider = new firebase.auth.GoogleAuthProvider();
 
 fbAuth.onAuthStateChanged(async user => {

@@ -314,9 +314,10 @@ function esc(v) {
 // Esto evita el límite de 1MB de Firestore con el tiempo
 let state = {
   inventario: {}, ventas: [], ventasAll: [], importLog: [], snapshots: [],
-  compras: [], ajustes: [], kardex: [], weeklyChartInst: null,
+  compras: [], ajustes: [], kardex: [], muebles: [], muebleMovimientos: [],
+  muebleHistorialActivoId: null, weeklyChartInst: null,
   _firebaseLoadStatus: 'not-loaded', _inventoryLoadStatus: 'not-loaded',
-  _kardexCoverage: 'unverified',
+  _kardexCoverage: 'unverified', _mueblesLoadStatus: 'not-loaded',
 };
 
 // ─── LOCAL STORAGE (fallback offline) ────────────────────────────────────────
@@ -392,6 +393,7 @@ function purgeLegacyVentas() {
 async function loadFromFirebase() {
   state._firebaseLoadStatus = 'loading';
   state._inventoryLoadStatus = 'loading';
+  state._mueblesLoadStatus = 'loading';
   showSyncStatus("Cargando…", "loading");
 
   // Limpiar ventas legacy de versiones anteriores (libera espacio en localStorage)
@@ -411,6 +413,17 @@ async function loadFromFirebase() {
       state._inventoryLoadStatus = mainSnap.metadata.fromCache ? 'unverified' : 'synced';
     } else {
       state._inventoryLoadStatus = hasLocalInventory ? 'unverified' : 'synced';
+    }
+
+    try {
+      const mueblesDocs = await fbCol('muebles').get();
+      state.muebles = [];
+      mueblesDocs.forEach(doc => state.muebles.push({ id: doc.id, ...doc.data() }));
+      state._mueblesLoadStatus = 'synced';
+    } catch(e) {
+      state.muebles = [];
+      state._mueblesLoadStatus = 'error';
+      console.error('[muebles] No se pudieron cargar las fichas:', e.code, e.message);
     }
 
     // Ventas: solo el rango seleccionado (por defecto últimos 30 días)
@@ -444,6 +457,7 @@ async function loadFromFirebase() {
   } catch(e) {
     state._firebaseLoadStatus = 'error';
     state._inventoryLoadStatus = 'unverified';
+    if (state._mueblesLoadStatus === 'loading') state._mueblesLoadStatus = 'error';
     showSyncStatus(e.code === 'permission-denied'
       ? '⚠ Permiso denegado — datos locales'
       : '⚠ Sin conexión — datos locales', 'error');
@@ -541,7 +555,7 @@ async function saveVentasBatch(rows, filename, batchId) {
   } catch(e) {
     console.error("saveVentasBatch:", e.code, e.message);
     showSyncStatus("⚠ Error al guardar ventas", "error");
-    return id;
+    return null;
   }
 }
 
@@ -557,7 +571,7 @@ function switchView(v) {
   document.querySelectorAll('.view').forEach(el=>el.classList.remove('active'));
   document.querySelectorAll('.nav-btn').forEach(el=>el.classList.remove('active'));
   document.getElementById('view-'+v).classList.add('active');
-  ['dashboard','basedatos','inventario','importar','compras','historial','snapshots','ajustes','kardex','diagnostico'].forEach((x,i)=>{ if(x===v) document.querySelectorAll('.nav-btn')[i].classList.add('active'); });
+  ['dashboard','basedatos','inventario','importar','compras','historial','snapshots','ajustes','kardex','diagnostico','muebles'].forEach((x,i)=>{ if(x===v) document.querySelectorAll('.nav-btn')[i].classList.add('active'); });
   if(v==='dashboard') renderDashboard();
   if(v==='basedatos') renderBDTable();
   if(v==='inventario') renderInventarioTable();
@@ -571,6 +585,7 @@ function switchView(v) {
   if(v==='ajustes') initAjustesView();
   if(v==='kardex') renderKardex();
   if(v==='diagnostico') renderDiagnosticoView();
+  if(v==='muebles') renderMuebles();
 }
 
 // ─── HELPERS ─────────────────────────────────────────────────────────────────
@@ -1285,17 +1300,22 @@ function showMapper(headers){
     'col_nombre': headers[h.indexOf('descripc')] || headers.find((_,i)=>h[i].includes('descri')) || headers[1],
     'col_factura': headers[h.indexOf('tipocomp')] || '(ignorar)',
     'col_valor':   headers[h.indexOf('total')]    || '(ignorar)',
-    'col_cant':    headers[h.indexOf('cantidad')] || '(ignorar)'
+    'col_cant':    headers[h.indexOf('cantidad')] || '(ignorar)',
+    'col_cliente_numero': headers[h.indexOf('cliente')] || '(ignorar)',
+    'col_cliente_nombre': headers[h.indexOf('nombre')] || '(ignorar)'
   };
   const fields=[
     {key:'col_codigo',label:'Columna: Código artículo (articulo)'},
     {key:'col_nombre',label:'Columna: Descripción artículo (descripc)'},
     {key:'col_factura',label:'Columna: Tipo comprobante (tipocomp)'},
     {key:'col_valor',label:'Columna: Valor/total de venta (total)'},
-    {key:'col_cant',label:'Columna: Cantidad (cantidad)'}
+    {key:'col_cant',label:'Columna: Cantidad (cantidad)'},
+    {key:'col_cliente_numero',label:'Número de cliente (cliente, opcional)'},
+    {key:'col_cliente_nombre',label:'Nombre de cliente (nombre, opcional)'}
   ];
   const opts=(best)=>['(ignorar)',...headers].map(x=>`<option value="${x}"${x===best?' selected':''}>${x}</option>`).join('');
-  const detected = Object.values(autoMap).filter(v=>v&&v!=='(ignorar)').length;
+  const detected = ['col_codigo','col_nombre','col_factura','col_valor','col_cant']
+    .filter(key=>autoMap[key]&&autoMap[key]!=='(ignorar)').length;
   document.getElementById('mapper-fields').innerHTML=fields.map(f=>{
     return `<div><label style="font-size:12px;color:var(--text-secondary);display:block;margin-bottom:5px">${f.label}</label><select id="${f.key}">${opts(autoMap[f.key])}</select></div>`;
   }).join('')+(detected>=3?'<p style="font-size:12px;color:var(--green-text);margin-top:8px;grid-column:1/-1"><i class="ti ti-check"></i> Columnas detectadas automáticamente según formato TodoPuros</p>':'');
@@ -1599,6 +1619,9 @@ async function procesarImportacionConfirmada(){
   const g=id=>document.getElementById(id)?.value;
   const cCod=g('col_codigo'),cNom=g('col_nombre'),cVal=g('col_valor'),cCant=g('col_cant');
   const iCod=headers.indexOf(cCod),iNom=headers.indexOf(cNom),iVal=cVal!=='(ignorar)'?headers.indexOf(cVal):-1,iCant=cCant!=='(ignorar)'?headers.indexOf(cCant):-1;
+  const cClienteNumero=g('col_cliente_numero'),cClienteNombre=g('col_cliente_nombre');
+  const iClienteNumero=cClienteNumero!=='(ignorar)'?headers.indexOf(cClienteNumero):-1;
+  const iClienteNombre=cClienteNombre!=='(ignorar)'?headers.indexOf(cClienteNombre):-1;
   // Column indices for tipocomp
   const iTipo=headers.indexOf('tipocomp');
 
@@ -1641,10 +1664,10 @@ async function procesarImportacionConfirmada(){
     const tipocomp=rawTipo||'FAC';
     const esNota=tipocomp==='NCV'||tipocomp==='NDV';
     const delta=esNota?-cant:cant; // NCV/NDV devuelven stock
-    const iCliente=headers.indexOf('nombre');
     const iNumComp=headers.indexOf('dato');
     const iFecha=headers.indexOf('fecha');
-    const cliente=iCliente>=0?String(row[iCliente]||'').trim():'';
+    const cliente=iClienteNombre>=0?String(row[iClienteNombre]||'').trim():'';
+    const clienteNumero=iClienteNumero>=0?String(row[iClienteNumero]||'').trim():'';
     const numComp=iNumComp>=0?String(row[iNumComp]||'').trim():'';
     const fechaVenta=iFecha>=0?String(row[iFecha]||'').trim():new Date().toLocaleDateString('es-AR');
     const stockAntesDelta = state.inventario[cod].stockInicial - state.inventario[cod].vendido;
@@ -1654,8 +1677,9 @@ async function procesarImportacionConfirmada(){
     const ventaObj = {
       _id: _importBatchId + '_' + filas,   // ID único estable por venta
       _batchId: _importBatchId,             // doc de Firestore donde vive
-      codigo:cod,nombre:state.inventario[cod].nombre,valor,cantidad:cant,delta,tipocomp,
-      cliente,numComp,fecha:fechaVenta,fechaImport:new Date().toLocaleDateString('es-AR')
+      codigo:cod,articuloId:state.inventario[cod].articuloId,nombre:state.inventario[cod].nombre,
+      valor,cantidad:cant,delta,tipocomp,
+      cliente,clienteNumero,numComp,fecha:fechaVenta,fechaImport:new Date().toLocaleDateString('es-AR')
     };
     state.ventas.push(ventaObj);
     state.ventasAll.push(ventaObj);
@@ -1676,11 +1700,16 @@ async function procesarImportacionConfirmada(){
   state.importLog.push({batchId:_importBatchId,fecha,archivo:filename,msg:`${filas} ventas importadas — ${pendingUnknown.filter((_,i)=>unknownResolutions[i]?.action==='add').length} art. nuevos${pendingMissing.length>0?', '+pendingMissing.length+' sin movimiento':''}`,tipo,filas});
 
   // Guardar las ventas de este lote en su propia colección (evita límite 1MB)
-  const ventasNuevas = state.ventas.slice(-filas); // solo las recién agregadas
-  await Promise.all([
-    save(),                                    // inventario + importLog
-    saveVentasBatch(ventasNuevas, filename, _importBatchId)  // ventas en colección separada
+  const ventasNuevas = filas ? state.ventas.slice(-filas) : [];
+  const [inventarioGuardado, batchId] = await Promise.all([
+    save(),
+    saveVentasBatch(ventasNuevas, filename, _importBatchId)
   ]);
+  let movimientosMueblesGuardados = true;
+  if (batchId) movimientosMueblesGuardados = await registrarVentasImportadasMuebles(ventasNuevas);
+  if (inventarioGuardado === false || !batchId || !movimientosMueblesGuardados) {
+    showSyncStatus('⚠ Importación incompleta: revisá el guardado y el historial de muebles', 'error');
+  }
 
   pendingSalesData=null;pendingUnknown=[];pendingMissing=[];unknownResolutions={};
   document.getElementById('preview-section').style.display='none';
@@ -2887,8 +2916,10 @@ async function resetCompleto() {
     '  • Todas las ventas importadas\n' +
     '  • Todas las facturas de compra\n' +
     '  • Todos los ajustes de mercadería\n' +
+    '  • Todas las fichas y movimientos de muebles\n' +
     '  • Todo el historial de importaciones\n' +
     '  • Todas las versiones guardadas\n\n' +
+    'Las imágenes de muebles en Storage no se borrarán automáticamente.\n\n' +
     'Esta acción NO se puede deshacer.\n¿Querés continuar?'
   )) return;
 
@@ -2906,7 +2937,7 @@ async function resetCompleto() {
 
   try {
     // ── Borrar colecciones en Firestore ──────────────────────────────────
-    const colecciones = ['ventas', 'compras', 'ajustes', 'snapshots', 'kardex'];
+    const colecciones = ['ventas', 'compras', 'ajustes', 'snapshots', 'kardex', 'muebles', 'mueblesMovimientos'];
 
     // Borrar documentos de cada colección
     for (const col of colecciones) {
@@ -2939,6 +2970,10 @@ async function resetCompleto() {
     state.compras     = [];
     state.ajustes     = [];
     state.kardex      = [];
+    state.muebles     = [];
+    state.muebleMovimientos = [];
+    state.muebleHistorialActivoId = null;
+    state._mueblesLoadStatus = 'synced';
     state.ventasAll   = [];
     state.ventasAll   = [];
 
@@ -2951,6 +2986,8 @@ async function resetCompleto() {
     // Refrescar toda la UI
     renderDashboard();
     renderSnapshots();
+    cerrarHistorialMueble();
+    renderMuebles();
 
     alert('✓ Reset completado.\n\nTodos los datos fueron eliminados. La aplicación está lista para empezar de cero.');
   } catch(e) {
@@ -3435,6 +3472,7 @@ async function guardarEditVenta() {
   const ventaActualizada = {
     ...ventaOriginal,
     codigo:     evArtSeleccionado,
+    articuloId: nuevoItem.articuloId || '',
     nombre:     nuevoItem.nombre,
     cantidad:   nuevaCant,
     delta:      nuevoDelta,
@@ -3475,6 +3513,7 @@ async function guardarEditVenta() {
   });
 
   // ── 7. Persistir en Firestore ─────────────────────────────────────────────
+  let ventaPersistida = false;
   try {
     const promises = [save()]; // siempre guardar inventario (vendido cambió)
     if (batchId && rowIndex !== undefined) {
@@ -3482,7 +3521,12 @@ async function guardarEditVenta() {
       promises.push(_actualizarRowEnBatch(batchId, rowIndex, ventaActualizada));
     }
     await Promise.all(promises);
-    showSyncStatus('Venta editada ✓', 'ok');
+    ventaPersistida = Boolean(batchId && rowIndex !== undefined);
+    if (ventaPersistida && !await sincronizarEdicionVentaMueble(ventaOriginal, ventaActualizada)) {
+      showSyncStatus('⚠ Venta editada, pero falló la actualización del historial del mueble', 'error');
+    } else {
+      showSyncStatus('Venta editada ✓', 'ok');
+    }
   } catch(e) {
     showSyncStatus('⚠ Error al guardar en Firestore', 'error');
     console.error('[guardarEditVenta]', e);
@@ -3550,13 +3594,19 @@ async function eliminarVenta(btn) {
     .forEach(x => { x._rowIndex = ri++; });
 
   // ── 4. Persistir en Firestore ─────────────────────────────────────────────
+  let ventaPersistida = false;
   try {
     const promises = [save()]; // actualizar inventario (vendido cambió)
     if (batchId && rowIndex !== undefined) {
       promises.push(_eliminarRowDeBatch(batchId, rowIndex));
     }
     await Promise.all(promises);
-    showSyncStatus('Venta eliminada ✓', 'ok');
+    ventaPersistida = Boolean(batchId && rowIndex !== undefined);
+    if (ventaPersistida && !await anularMovimientoVentaMueble(v, 'eliminacion')) {
+      showSyncStatus('⚠ Venta eliminada, pero falló la actualización del historial del mueble', 'error');
+    } else {
+      showSyncStatus('Venta eliminada ✓', 'ok');
+    }
   } catch(e) {
     showSyncStatus('⚠ Error al guardar en Firestore', 'error');
     console.error('[eliminarVenta]', e);
