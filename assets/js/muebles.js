@@ -61,7 +61,7 @@ function renderMuebles() {
       : muebles.length
         ? 'No hay muebles que coincidan con los filtros.'
         : 'Todavía no incorporaste muebles. Podés asociar artículos existentes desde “Incorporar artículo”.';
-    tbody.innerHTML = `<tr><td colspan="6"><div class="empty"><i class="ti ti-armchair"></i>${esc(message)}</div></td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="7"><div class="empty"><i class="ti ti-armchair"></i>${esc(message)}</div></td></tr>`;
     return;
   }
 
@@ -78,12 +78,14 @@ function renderMuebles() {
     const foto = mueble.imagenUrl
       ? `<img src="${esc(mueble.imagenUrl)}" alt="Foto de ${esc(nombre)}" class="mueble-thumbnail">`
       : '<span class="mueble-no-image"><i class="ti ti-photo"></i></span>';
+    const ultimoMovimiento = resumenUltimoMovimientoMueble(mueble);
     return `<tr>
       <td>${foto}</td>
       <td><strong>${esc(nombre)}</strong><div class="mueble-code">${esc(articulo?.codigo || mueble.codigo || '')}</div></td>
       <td><span class="badge ${mueble.estado === 'disponible' ? 'badge-ok' : mueble.estado === 'vendido' ? 'badge-out' : 'badge-low'}">${esc(etiquetaEstadoMueble(mueble.estado))}</span></td>
       <td>${medidas.length ? medidas.join('<br>') : '<span class="mueble-muted">Sin medidas</span>'}</td>
       <td>${caracteristicas.length ? caracteristicas.join(' · ') : '<span class="mueble-muted">—</span>'}</td>
+      <td>${ultimoMovimiento}</td>
       <td>
         <button class="btn-sm" onclick="verHistorialMueble('${esc(mueble.articuloId)}')"><i class="ti ti-history"></i> Historial</button>
         <button class="btn-sm" onclick="abrirFormularioMueble('${esc(mueble.articuloId)}')"><i class="ti ti-edit"></i> Editar</button>
@@ -102,6 +104,7 @@ function abrirFormularioMueble(articuloId = '') {
   const select = document.getElementById('mueble-articulo-select');
   const current = articuloId ? mueblePorArticuloId(articuloId) : null;
   const linked = document.getElementById('mueble-linked-article');
+  const search = document.getElementById('mueble-articulo-search');
   const candidates = (current
     ? Object.values(state.inventario || {})
     : inventarioActivo()
@@ -120,10 +123,15 @@ function abrirFormularioMueble(articuloId = '') {
   }
 
   editId.value = current?.articuloId || '';
-  select.innerHTML = candidates.map(item =>
-    `<option value="${esc(item.articuloId)}">${esc(item.codigo)} — ${esc(item.nombre)}</option>`
-  ).join('');
+  select.innerHTML = `<option value="">Seleccioná un artículo…</option>${candidates.map(item => {
+    const text = `${item.codigo || ''} ${item.nombre || ''}`;
+    return `<option value="${esc(item.articuloId)}" data-search="${esc(normalizarBusquedaArticulo(text))}">${esc(item.codigo || '')} — ${esc(item.nombre || '')}</option>`;
+  }).join('')}`;
+  search.value = '';
+  document.getElementById('mueble-articulo-search-group').style.display = current ? 'none' : '';
   select.disabled = Boolean(current);
+  select.value = current?.articuloId || '';
+  filtrarArticulosMueble();
   linked.style.display = current ? 'block' : 'none';
   linked.textContent = current ? `Vinculado a ${current.codigo}` : '';
   document.getElementById('mueble-editor-title').textContent = current ? 'Editar ficha del mueble' : 'Incorporar mueble';
@@ -146,6 +154,33 @@ function abrirFormularioMueble(articuloId = '') {
   ocultarErrorFormularioMueble();
   editor.style.display = 'block';
   editor.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function normalizarBusquedaArticulo(value) {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLocaleLowerCase('es')
+    .trim();
+}
+
+function filtrarArticulosMueble() {
+  const search = document.getElementById('mueble-articulo-search');
+  const select = document.getElementById('mueble-articulo-select');
+  if (!search || !select) return;
+  const query = normalizarBusquedaArticulo(search.value);
+  let matches = 0;
+  let selectedHidden = false;
+  Array.from(select.options).slice(1).forEach(option => {
+    const visible = !query || (option.dataset.search || '').includes(query);
+    option.hidden = !visible;
+    if (visible) matches++;
+    if (!visible && option.selected) selectedHidden = true;
+  });
+  if (selectedHidden) select.value = '';
+  select.options[0].textContent = query && !matches
+    ? 'No hay artículos que coincidan'
+    : 'Seleccioná un artículo…';
 }
 
 function cerrarFormularioMueble() {
@@ -188,6 +223,10 @@ async function guardarMueble() {
 
   const articuloId = document.getElementById('mueble-edit-id').value ||
     document.getElementById('mueble-articulo-select').value;
+  if (!articuloId) {
+    mostrarErrorFormularioMueble('Buscá y seleccioná un artículo de la lista.');
+    return;
+  }
   const articulo = Object.values(state.inventario || {}).find(item => item.articuloId === articuloId);
   const existing = mueblePorArticuloId(articuloId);
   const editing = Boolean(document.getElementById('mueble-edit-id').value);
@@ -319,6 +358,71 @@ function fechaMovimientoMueble(fecha) {
   const value = String(fecha || '');
   const isoDate = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   return isoDate ? `${isoDate[3]}/${isoDate[2]}/${isoDate[1]}` : value || '—';
+}
+
+function resumenUltimoMovimientoMueble(mueble) {
+  if (!mueble.ultimoMovimientoId) return '<span class="mueble-muted">Sin movimientos</span>';
+  const movimiento = state.muebleUltimosMovimientos?.[mueble.articuloId];
+  if (movimiento?.error || (movimiento && movimiento.id !== mueble.ultimoMovimientoId)) {
+    return '<span class="mueble-last-movement-error">No se pudo cargar</span>';
+  }
+  if (!movimiento) {
+    return `<span class="mueble-muted">${state._muebleUltimosMovimientosLoading ? 'Cargando…' : 'No disponible'}</span>`;
+  }
+  const tipo = MUEBLE_MOVIMIENTO_LABELS[movimiento.tipo] || movimiento.tipo || 'Movimiento';
+  const cliente = [movimiento.clienteNumero, movimiento.clienteNombre].filter(Boolean).join(' · ');
+  const detalle = [cliente, movimiento.destino, movimiento.observacion].filter(Boolean).join(' · ');
+  const anulado = movimiento.anulado ? ' · Anulado' : '';
+  return `<div class="mueble-last-movement">
+    <strong>${esc(tipo)}${esc(anulado)}</strong>
+    <span>${esc(fechaMovimientoMueble(movimiento.fecha))}</span>
+    ${detalle ? `<span class="mueble-muted">${esc(detalle)}</span>` : ''}
+  </div>`;
+}
+
+async function refrescarUltimoMovimientoMueble(articuloId, render = true) {
+  const mueble = mueblePorArticuloId(articuloId);
+  if (!mueble) return;
+  state.muebleUltimosMovimientos ||= {};
+  const movimientoId = mueble.ultimoMovimientoId;
+  if (!movimientoId) {
+    delete state.muebleUltimosMovimientos[articuloId];
+    if (render) renderMuebles();
+    return;
+  }
+  try {
+    const snapshot = await fbCol('mueblesMovimientos').doc(movimientoId).get();
+    const actual = mueblePorArticuloId(articuloId);
+    if (!actual || actual.ultimoMovimientoId !== movimientoId) return;
+    if (!snapshot.exists || snapshot.data().articuloId !== articuloId) {
+      throw new Error(`El movimiento ${movimientoId} no pertenece a la ficha ${articuloId} o no existe.`);
+    }
+    state.muebleUltimosMovimientos[articuloId] = { id: snapshot.id, ...snapshot.data() };
+  } catch(e) {
+    const actual = mueblePorArticuloId(articuloId);
+    if (actual?.ultimoMovimientoId === movimientoId) {
+      state.muebleUltimosMovimientos[articuloId] = { id: movimientoId, error: true };
+      console.error('[muebles] No se pudo cargar el último movimiento:', e.code, e.message);
+    }
+  }
+  if (render) renderMuebles();
+}
+
+async function cargarUltimosMovimientosMuebles() {
+  if (state._mueblesLoadStatus !== 'synced' || state._muebleUltimosMovimientosLoading) return;
+  state._muebleUltimosMovimientosLoading = true;
+  renderMuebles();
+  try {
+    const muebles = (state.muebles || []).filter(mueble => mueble.ultimoMovimientoId);
+    for (let inicio = 0; inicio < muebles.length; inicio += 20) {
+      await Promise.all(muebles.slice(inicio, inicio + 20).map(mueble =>
+        refrescarUltimoMovimientoMueble(mueble.articuloId, false)
+      ));
+    }
+  } finally {
+    state._muebleUltimosMovimientosLoading = false;
+    renderMuebles();
+  }
 }
 
 function ventaMuebleId(venta, articuloId) {
@@ -523,6 +627,7 @@ async function registrarMovimientoManualMueble() {
       updatedAt: snapshot.data.createdAt,
       updatedBy: window._currentUser?.name || 'Sistema',
     });
+    state.muebleUltimosMovimientos[articuloId] = { id: refMovimiento.id, ...snapshot.data };
     if (state.muebleHistorialActivoId === articuloId) {
       state.muebleMovimientos.unshift({ id: refMovimiento.id, ...snapshot.data });
       renderHistorialMueble();
@@ -594,6 +699,8 @@ async function registrarMovimientoVentaMueble(venta) {
       updatedAt: resultado.updatedAt,
       updatedBy: user.name,
     });
+    state.muebleUltimosMovimientos ||= {};
+    state.muebleUltimosMovimientos[articuloId] = { id: refMovimiento.id, ...resultado.data };
     if (state.muebleHistorialActivoId === articuloId) {
       state.muebleMovimientos.unshift({ id: refMovimiento.id, ...resultado.data });
       renderHistorialMueble();
@@ -670,7 +777,14 @@ async function anularMovimientoVentaMueble(venta, motivo) {
     if (localEvent) Object.assign(localEvent, { anulado: true, motivoAnulacion: motivo });
     if (resultado) {
       const muebleLocal = mueblePorArticuloId(articuloId);
-      if (muebleLocal) Object.assign(muebleLocal, resultado, { updatedBy: user.name });
+      if (muebleLocal) Object.assign(muebleLocal, {
+        estado: resultado.estado,
+        ultimoMovimientoId: resultado.movimientoId,
+        updatedAt: resultado.updatedAt,
+        updatedBy: user.name,
+      });
+      await refrescarUltimoMovimientoMueble(articuloId, false);
+      renderMuebles();
     }
     if (state.muebleHistorialActivoId === articuloId) renderHistorialMueble();
     return true;
@@ -741,6 +855,7 @@ async function actualizarMovimientoVentaMueble(ventaAnterior, ventaNueva) {
       updatedAt: resultado.updatedAt || muebleLocal.updatedAt,
       updatedBy: user.name,
     });
+    if (muebleLocal) await refrescarUltimoMovimientoMueble(articuloId, false);
     return true;
   } catch(e) {
     console.error('[muebles] No se pudo actualizar el movimiento de venta:', e.code, e.message);

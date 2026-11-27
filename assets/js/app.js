@@ -315,6 +315,7 @@ function esc(v) {
 let state = {
   inventario: {}, ventas: [], ventasAll: [], importLog: [], snapshots: [],
   compras: [], ajustes: [], kardex: [], muebles: [], muebleMovimientos: [],
+  muebleUltimosMovimientos: {}, _muebleUltimosMovimientosLoading: false,
   muebleHistorialActivoId: null, weeklyChartInst: null,
   _firebaseLoadStatus: 'not-loaded', _inventoryLoadStatus: 'not-loaded',
   _kardexCoverage: 'unverified', _mueblesLoadStatus: 'not-loaded',
@@ -394,6 +395,8 @@ async function loadFromFirebase() {
   state._firebaseLoadStatus = 'loading';
   state._inventoryLoadStatus = 'loading';
   state._mueblesLoadStatus = 'loading';
+  state.muebleUltimosMovimientos = {};
+  state._muebleUltimosMovimientosLoading = false;
   showSyncStatus("Cargando…", "loading");
 
   // Limpiar ventas legacy de versiones anteriores (libera espacio en localStorage)
@@ -424,6 +427,9 @@ async function loadFromFirebase() {
       state.muebles = [];
       state._mueblesLoadStatus = 'error';
       console.error('[muebles] No se pudieron cargar las fichas:', e.code, e.message);
+    }
+    if (document.getElementById('view-muebles').classList.contains('active')) {
+      cargarUltimosMovimientosMuebles();
     }
 
     // Ventas: solo el rango seleccionado (por defecto últimos 30 días)
@@ -585,7 +591,10 @@ function switchView(v) {
   if(v==='ajustes') initAjustesView();
   if(v==='kardex') renderKardex();
   if(v==='diagnostico') renderDiagnosticoView();
-  if(v==='muebles') renderMuebles();
+  if(v==='muebles') {
+    renderMuebles();
+    cargarUltimosMovimientosMuebles();
+  }
 }
 
 // ─── HELPERS ─────────────────────────────────────────────────────────────────
@@ -2972,6 +2981,8 @@ async function resetCompleto() {
     state.kardex      = [];
     state.muebles     = [];
     state.muebleMovimientos = [];
+    state.muebleUltimosMovimientos = {};
+    state._muebleUltimosMovimientosLoading = false;
     state.muebleHistorialActivoId = null;
     state._mueblesLoadStatus = 'synced';
     state.ventasAll   = [];

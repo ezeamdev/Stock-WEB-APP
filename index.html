@@ -681,7 +681,7 @@
   <div class="card table-wrap">
     <table>
       <thead><tr>
-        <th>Foto</th><th>Artículo</th><th>Estado</th><th>Medidas</th><th>Características</th><th>Acción</th>
+        <th>Foto</th><th>Artículo</th><th>Estado</th><th>Medidas</th><th>Características</th><th>Último movimiento</th><th>Acción</th>
       </tr></thead>
       <tbody id="muebles-tbody"></tbody>
     </table>
@@ -691,8 +691,12 @@
     <input type="hidden" id="mueble-edit-id">
     <div class="form-grid">
       <div class="form-group">
-        <label for="mueble-articulo-select">Artículo de inventario</label>
-        <select id="mueble-articulo-select" style="width:100%"></select>
+        <div id="mueble-articulo-search-group">
+          <label for="mueble-articulo-search">Buscar artículo por código o nombre</label>
+          <input id="mueble-articulo-search" type="search" placeholder="Ingresá un código o nombre…" autocomplete="off" oninput="filtrarArticulosMueble()">
+        </div>
+        <label for="mueble-articulo-select" style="margin-top:8px">Artículo de inventario</label>
+        <select id="mueble-articulo-select" aria-label="Artículo de inventario" style="width:100%;margin-top:6px"></select>
         <div id="mueble-linked-article" style="display:none;font-size:12px;color:var(--text-secondary);margin-top:5px"></div>
       </div>
       <div class="form-row">
