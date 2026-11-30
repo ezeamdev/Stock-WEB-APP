@@ -516,7 +516,7 @@ function estadoDeVentaMueble(venta, estadoActual) {
   const tipo = String(venta.tipocomp || 'FAC').trim().toUpperCase();
   if (tipo === 'NCV') return { tipo: 'devolucion', estado: 'disponible' };
   if (tipo === 'NDV') return { tipo: 'nota_debito', estado: estadoActual };
-  if (tipo === 'FAC') return { tipo: 'venta_importada', estado: 'vendido' };
+  if (tipo === 'FAC') return { tipo: 'entrega', estado: 'entregado' };
   return { tipo: 'comprobante_importado', estado: estadoActual };
 }
 
