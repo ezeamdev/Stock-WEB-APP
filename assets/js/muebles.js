@@ -21,10 +21,12 @@ function mueblesFiltrados(articulosPorId) {
   const query = (document.getElementById('muebles-search').value || '').trim().toLowerCase();
   const filter = document.getElementById('muebles-filter').value;
   return muebles.filter(mueble => {
+    if (filter === 'deleted' ? !mueble.eliminado : mueble.eliminado) return false;
     const articulo = articulosPorId.get(mueble.articuloId);
     const text = [articulo?.codigo || mueble.codigo, articulo?.nombre, mueble.modelo, mueble.material, mueble.color]
       .filter(Boolean).join(' ').toLowerCase();
     if (query && !text.includes(query)) return false;
+    if (filter === 'deleted') return true;
     if (filter === 'available' && mueble.estado !== 'disponible') return false;
     if (filter === 'sold' && mueble.estado !== 'vendido') return false;
     if (filter === 'unavailable' && ['disponible', 'vendido'].includes(mueble.estado)) return false;
@@ -46,9 +48,10 @@ function renderMuebles() {
   const muebles = state.muebles || [];
   const articulosPorId = new Map(Object.values(state.inventario || {})
     .map(item => [item.articuloId, item]).filter(([articuloId]) => articuloId));
-  const disponibles = muebles.filter(m => m.estado === 'disponible').length;
-  const vendidos = muebles.filter(m => m.estado === 'vendido').length;
-  const noDisponibles = muebles.length - disponibles - vendidos;
+  const activos = muebles.filter(m => !m.eliminado);
+  const disponibles = activos.filter(m => m.estado === 'disponible').length;
+  const vendidos = activos.filter(m => m.estado === 'vendido').length;
+  const noDisponibles = activos.length - disponibles - vendidos;
   document.getElementById('muebles-count-available').textContent = disponibles;
   document.getElementById('muebles-count-sold').textContent = vendidos;
   document.getElementById('muebles-count-unavailable').textContent = noDisponibles;
@@ -58,9 +61,13 @@ function renderMuebles() {
   if (!filtered.length) {
     const message = loadError
       ? 'No se pudo verificar el listado de muebles.'
-      : muebles.length
+      : document.getElementById('muebles-filter').value === 'deleted'
+        ? 'No hay muebles eliminados.'
+        : activos.length
         ? 'No hay muebles que coincidan con los filtros.'
-        : 'Todavía no incorporaste muebles. Podés asociar artículos existentes desde “Incorporar artículo”.';
+        : muebles.some(mueble => mueble.eliminado)
+          ? 'No hay muebles activos. Consultá “Eliminados” si querés restaurar alguno.'
+          : 'Todavía no incorporaste muebles. Podés asociar artículos existentes desde “Incorporar artículo”.';
     tbody.innerHTML = `<tr><td colspan="7"><div class="empty"><i class="ti ti-armchair"></i>${esc(message)}</div></td></tr>`;
     return;
   }
@@ -79,6 +86,10 @@ function renderMuebles() {
       ? `<img src="${esc(mueble.imagenUrl)}" alt="Foto de ${esc(nombre)}" class="mueble-thumbnail">`
       : '<span class="mueble-no-image"><i class="ti ti-photo"></i></span>';
     const ultimoMovimiento = resumenUltimoMovimientoMueble(mueble);
+    const acciones = mueble.eliminado
+      ? `<button class="btn-sm" onclick="restaurarMueble('${esc(mueble.articuloId)}')"><i class="ti ti-restore"></i> Restaurar</button>`
+      : `<button class="btn-sm" onclick="abrirFormularioMueble('${esc(mueble.articuloId)}')"><i class="ti ti-edit"></i> Editar</button>
+        <button class="btn-sm" style="color:var(--red-text)" onclick="eliminarMueble('${esc(mueble.articuloId)}')"><i class="ti ti-trash"></i> Eliminar</button>`;
     return `<tr>
       <td>${foto}</td>
       <td><strong>${esc(nombre)}</strong><div class="mueble-code">${esc(articulo?.codigo || mueble.codigo || '')}</div></td>
@@ -88,10 +99,78 @@ function renderMuebles() {
       <td>${ultimoMovimiento}</td>
       <td>
         <button class="btn-sm" onclick="verHistorialMueble('${esc(mueble.articuloId)}')"><i class="ti ti-history"></i> Historial</button>
-        <button class="btn-sm" onclick="abrirFormularioMueble('${esc(mueble.articuloId)}')"><i class="ti ti-edit"></i> Editar</button>
+        ${acciones}
       </td>
     </tr>`;
   }).join('');
+}
+
+async function cambiarEliminadoMueble(articuloId, eliminado) {
+  const mueble = mueblePorArticuloId(articuloId);
+  if (!mueble) {
+    showSyncStatus('⚠ No se encontró la ficha del mueble', 'error');
+    return;
+  }
+  if (Boolean(mueble.eliminado) === eliminado) return;
+  const articulo = state.inventario?.[mueble.codigo];
+  const nombre = articulo?.nombre || mueble.nombre || mueble.codigo || 'Mueble';
+  const accion = eliminado ? 'eliminar' : 'restaurar';
+  const advertencia = eliminado
+    ? 'Se ocultará de la lista activa. El artículo de inventario y el historial de movimientos se conservarán.'
+    : 'Volverá a aparecer en la lista activa.';
+  if (!confirm(`¿${eliminado ? 'Eliminar' : 'Restaurar'} "${nombre}"?\n\n${advertencia}`)) return;
+  if (state._mueblesLoadStatus !== 'synced') {
+    showSyncStatus('⚠ No se puede modificar: las fichas de Muebles no están sincronizadas', 'error');
+    return;
+  }
+
+  const user = window._currentUser || { name: 'Sistema' };
+  const now = new Date().toISOString();
+  const ref = fbCol('muebles').doc(articuloId);
+  showSyncStatus(`${eliminado ? 'Eliminando' : 'Restaurando'} mueble…`, 'loading');
+  try {
+    await fbDb.runTransaction(async tx => {
+      const snapshot = await tx.get(ref);
+      if (!snapshot.exists) throw new Error('La ficha del mueble ya no existe.');
+      if (Boolean(snapshot.data().eliminado) === eliminado) {
+        throw new Error(eliminado
+          ? 'Este mueble ya fue eliminado por otro usuario.'
+          : 'Este mueble ya fue restaurado por otro usuario.');
+      }
+      tx.update(ref, {
+        eliminado,
+        ...(eliminado ? { eliminadoEn: now, eliminadoPor: user.name } : {
+          restauradoEn: now,
+          restauradoPor: user.name,
+        }),
+        updatedAt: now,
+        updatedBy: user.name,
+      });
+    });
+    Object.assign(mueble, {
+      eliminado,
+      ...(eliminado ? { eliminadoEn: now, eliminadoPor: user.name } : {
+        restauradoEn: now,
+        restauradoPor: user.name,
+      }),
+      updatedAt: now,
+      updatedBy: user.name,
+    });
+    renderMuebles();
+    showSyncStatus(`Mueble ${eliminado ? 'eliminado' : 'restaurado'} ✓`, 'ok');
+  } catch(e) {
+    showSyncStatus(`⚠ No se pudo ${accion} el mueble`, 'error');
+    console.error(`[muebles] No se pudo ${accion} el mueble:`, e.code, e.message);
+    alert(`No se pudo ${accion} el mueble: ${e.message}`);
+  }
+}
+
+function eliminarMueble(articuloId) {
+  return cambiarEliminadoMueble(articuloId, true);
+}
+
+function restaurarMueble(articuloId) {
+  return cambiarEliminadoMueble(articuloId, false);
 }
 
 function abrirFormularioMueble(articuloId = '') {
