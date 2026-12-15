@@ -710,14 +710,21 @@ function getRangoCutoff() {
  * Así el historial siempre muestra todas las ventas, y el dashboard filtra en memoria.
  */
 async function loadTodasLasVentas() {
-  // Post-migración 003: todos los lotes tienen ts numérico — una sola query
-  // ordenada por ts es suficiente. No hay doble fetch ni comparación de IDs.
+  // Carga paginada completa: evita omitir lotes antiguos al superar el límite
+  // inicial de la consulta.
   showSyncStatus('Cargando ventas…', 'loading');
   const ventasTemp = [];
 
   try {
-    const docs = await fbCol('ventas').orderBy('ts', 'desc').limit(100).get();
-    _poblarVentasAllEnTemp(docs, ventasTemp);
+    let cursor = null;
+    while (true) {
+      let consulta = fbCol('ventas').orderBy('ts', 'desc').limit(500);
+      if (cursor) consulta = consulta.startAfter(cursor);
+      const docs = await consulta.get();
+      _poblarVentasAllEnTemp(docs, ventasTemp);
+      if (docs.empty || docs.docs.length < 500) break;
+      cursor = docs.docs[docs.docs.length - 1];
+    }
     state.ventasAll = ventasTemp; // asignación atómica
     showSyncStatus('Sincronizado ✓', 'ok');
   } catch(e) {
@@ -1059,7 +1066,9 @@ function renderBDTable() {
   bdPage=Math.min(Math.max(0,bdPage),totalPages-1);
   const start=bdPage*BD_PAGE_SIZE;
   const pageItems=items.slice(start,start+BD_PAGE_SIZE);
-  tbody.innerHTML=pageItems.map(i=>{
+  window._bdCodigoPorIndice=[];
+  tbody.innerHTML=pageItems.map((i,index)=>{
+    window._bdCodigoPorIndice[index]=i.codigo;
     const disp=i.stockInicial-i.vendido;
     const isHot=isHotItem(i);
     const ultMov=ultimoMovimiento(i.codigo);
@@ -1067,21 +1076,21 @@ function renderBDTable() {
       <td style="font-family:var(--mono);font-size:12px">${esc(i.codigo)}</td>
       <td>${esc(i.nombre)}</td>
       <td>${i.proveedor?`<span class="prov-tag">${esc(i.proveedor)}</span>`:'<span style="color:var(--text-hint);font-size:12px">—</span>'}</td>
-      <td><input type="text" aria-label="Código de proveedor para ${esc(i.nombre)}" value="${esc(i.codigoProveedor||codigoProveedorPredeterminado(i.codigo))}" style="width:145px;font-size:12px;padding:4px 6px" onchange="updateCodigoProveedor('${esc(i.codigo)}',this.value)"></td>
+      <td><input type="text" aria-label="Código de proveedor para ${esc(i.nombre)}" value="${esc(i.codigoProveedor||codigoProveedorPredeterminado(i.codigo))}" style="width:145px;font-size:12px;padding:4px 6px" onchange="updateCodigoProveedor(window._bdCodigoPorIndice[${index}],this.value)"></td>
       <td style="text-align:right">${i.stockInicial}</td>
       <td style="text-align:right;color:var(--text-secondary)">${i.vendido}</td>
       <td style="text-align:right;font-weight:500">${disp}</td>
-      <td style="text-align:right"><input type="number" min="0" value="${i.umbral}" style="width:58px;text-align:right;font-size:12px;padding:3px 6px" onchange="updateUmbral('${esc(i.codigo)}',this.value)"></td>
-      <td style="text-align:center"><button class="hot-toggle${i.altaRotacion?' active':''}" title="${i.altaRotacion?'Alta rotación manual':'Marcar como alta rotación'}" onclick="toggleHot('${esc(i.codigo)}')">${isHot?'🔥':'·'}</button></td>
+      <td style="text-align:right"><input type="number" min="0" value="${i.umbral}" style="width:58px;text-align:right;font-size:12px;padding:3px 6px" onchange="updateUmbral(window._bdCodigoPorIndice[${index}],this.value)"></td>
+      <td style="text-align:center"><button class="hot-toggle${i.altaRotacion?' active':''}" title="${i.altaRotacion?'Alta rotación manual':'Marcar como alta rotación'}" onclick="toggleHot(window._bdCodigoPorIndice[${index}])">${isHot?'🔥':'·'}</button></td>
       <td style="font-size:11px;color:var(--text-secondary);white-space:nowrap">
         <span>${esc(ultMov)}</span>
-        ${ultMov!=='—'?`<button class="btn-sm" style="font-size:10px;margin-left:4px;padding:1px 6px" onclick="verMovimientosArticulo('${esc(i.codigo)}')" title="Ver todos los movimientos"><i class="ti ti-list-details"></i></button>`:''}
+        ${ultMov!=='—'?`<button class="btn-sm" style="font-size:10px;margin-left:4px;padding:1px 6px" onclick="verMovimientosArticulo(window._bdCodigoPorIndice[${index}])" title="Ver todos los movimientos"><i class="ti ti-list-details"></i></button>`:''}
       </td>
       <td style="text-align:center;white-space:nowrap">
-        <button class="btn-icon btn-sm" title="Editar" onclick="showEditArticle('${esc(i.codigo)}')"><i class="ti ti-edit"></i></button>
-        <button class="btn-icon btn-sm" title="Cambiar código" onclick="cambiarCodigoArticulo('${esc(i.codigo)}')"><i class="ti ti-tag"></i></button>
-        <button class="btn-icon btn-sm" title="Historial de cambios" onclick="verHistorialArticulo('${esc(i.codigo)}')"><i class="ti ti-history"></i></button>
-        <button class="btn-icon btn-sm" style="color:var(--red);border-color:transparent;background:none" title="Eliminar" onclick="deleteArticle('${esc(i.codigo)}')"><i class="ti ti-trash"></i></button>
+        <button class="btn-icon btn-sm" title="Editar" onclick="showEditArticle(window._bdCodigoPorIndice[${index}])"><i class="ti ti-edit"></i></button>
+        <button class="btn-icon btn-sm" title="Cambiar código" onclick="cambiarCodigoArticulo(window._bdCodigoPorIndice[${index}])"><i class="ti ti-tag"></i></button>
+        <button class="btn-icon btn-sm" title="Historial de cambios" onclick="verHistorialArticulo(window._bdCodigoPorIndice[${index}])"><i class="ti ti-history"></i></button>
+        <button class="btn-icon btn-sm" style="color:var(--red);border-color:transparent;background:none" title="Eliminar" onclick="deleteArticle(window._bdCodigoPorIndice[${index}])"><i class="ti ti-trash"></i></button>
       </td>
     </tr>`;
   }).join('');
@@ -1180,7 +1189,9 @@ function renderInventarioTable() {
   inventarioPage=Math.min(Math.max(0,inventarioPage),totalPages-1);
   const start=inventarioPage*INVENTARIO_PAGE_SIZE;
   const pageItems=items.slice(start,start+INVENTARIO_PAGE_SIZE);
-  tbody.innerHTML=pageItems.map(i=>{
+  window._inventarioCodigoPorIndice=[];
+  tbody.innerHTML=pageItems.map((i,index)=>{
+    window._inventarioCodigoPorIndice[index]=i.codigo;
     const disp=i.stockInicial-i.vendido,est=getEstado(i);
     const ultMov=ultimoMovimiento(i.codigo);
     return `<tr>
@@ -1191,10 +1202,10 @@ function renderInventarioTable() {
       <td style="text-align:right;color:var(--text-secondary)">${i.vendido}</td>
       <td style="text-align:right;font-weight:500">${disp}</td>
       <td>${badge(est)}</td>
-      <td style="text-align:right"><input type="number" min="0" value="${i.umbral}" style="width:58px;text-align:right;font-size:12px;padding:3px 6px" onchange="updateUmbral('${esc(i.codigo)}',this.value)"></td>
+      <td style="text-align:right"><input type="number" min="0" value="${i.umbral}" style="width:58px;text-align:right;font-size:12px;padding:3px 6px" onchange="updateUmbral(window._inventarioCodigoPorIndice[${index}],this.value)"></td>
       <td style="font-size:11px;color:var(--text-secondary);white-space:nowrap">
         ${esc(ultMov)}
-        ${ultMov!=='—'?`<button class="btn-sm" style="font-size:10px;margin-left:4px;padding:1px 6px" onclick="verMovimientosArticulo('${esc(i.codigo)}')" title="Ver movimientos"><i class="ti ti-list-details"></i></button>`:''}
+        ${ultMov!=='—'?`<button class="btn-sm" style="font-size:10px;margin-left:4px;padding:1px 6px" onclick="verMovimientosArticulo(window._inventarioCodigoPorIndice[${index}])" title="Ver movimientos"><i class="ti ti-list-details"></i></button>`:''}
       </td>
     </tr>`;
   }).join('');
@@ -1446,6 +1457,7 @@ function bdSearch(idx){
   const input=document.getElementById(`bd-search-${idx}`);
   const resultsEl=document.getElementById(`bd-results-${idx}`);
   if(!input||!resultsEl)return;
+  window._bdResultCodigos ||= {};
   const q=input.value.toLowerCase().trim();
   const items=inventarioActivo();
   const filtered=q.length===0
@@ -1455,16 +1467,21 @@ function bdSearch(idx){
   if(!filtered.length){
     resultsEl.innerHTML='<div style="padding:10px 12px;font-size:12px;color:var(--text-secondary)">Sin resultados</div>';
   } else {
-    resultsEl.innerHTML=filtered.map(i=>`
-      <div class="bd-result-item" onclick="event.stopPropagation();selectBdItem(${idx},'${i.codigo.replace(/'/g,"\'")}')">
+    resultsEl.innerHTML=filtered.map((i,itemIndex)=>{
+      const resultIndex=`${idx}-${itemIndex}`;
+      window._bdResultCodigos[resultIndex]=i.codigo;
+      return `
+      <div class="bd-result-item" onclick="event.stopPropagation();selectBdItem(${idx},'${resultIndex}')">
         <span class="bd-result-cod">${esc(i.codigo)}</span>
         <span>${esc(i.nombre)}</span>
-      </div>`).join('');
+      </div>`;
+    }).join('');
   }
   resultsEl.classList.add('open');
 }
 
 function selectBdItem(idx, cod){
+  if (typeof cod === 'string' && window._bdResultCodigos?.[cod]) cod=window._bdResultCodigos[cod];
   const item=state.inventario[cod];
   if(!item)return;
   // Close dropdown
@@ -1622,6 +1639,13 @@ let importacionEnCurso=false;
 async function procesarImportacionConfirmada(){
   // Auto-snapshot before applying import
   await autoSnapshot('Antes de importar: ' + (pendingSalesData?.filename || 'ventas'));
+  const snapshotImportacion = {
+    inventario: JSON.parse(JSON.stringify(state.inventario || {})),
+    importLog: JSON.parse(JSON.stringify(state.importLog || [])),
+    ventas: JSON.parse(JSON.stringify(state.ventas || [])),
+    ventasAll: JSON.parse(JSON.stringify(state.ventasAll || [])),
+    kardex: JSON.parse(JSON.stringify(state.kardex || [])),
+  };
 
   const {rows,headers,filename,_codeMap={}}=pendingSalesData;
   const _importBatchId = 'ventas_' + Date.now();
@@ -1659,6 +1683,8 @@ async function procesarImportacionConfirmada(){
   pendingUnknown.forEach((u,idx)=>{if(unknownResolutions[idx]?.action==='skip') skipCodes.add(u.cod);});
 
   let filas=0,actualizados=0;
+  const ventasNuevas=[];
+  const kardexPendientes=[];
   rows.forEach(row=>{
     const rawCod=String(row[iCod]??'').trim(),nom=String(row[iNom]??'').trim();
     if(!rawCod||!nom)return;
@@ -1692,8 +1718,8 @@ async function procesarImportacionConfirmada(){
     };
     state.ventas.push(ventaObj);
     state.ventasAll.push(ventaObj);
-    // Registro kardex
-    const kardexMov = registrarMovimiento({
+    ventasNuevas.push(ventaObj);
+    kardexPendientes.push({
       tipo: esNota ? tipocomp : 'VENTA',
       articulo: { codigo: cod, nombre: state.inventario[cod].nombre },
       cantidad: cant, delta,
@@ -1708,16 +1734,32 @@ async function procesarImportacionConfirmada(){
   const tipo=pendingMissing.length>0?'warn':'success';
   state.importLog.push({batchId:_importBatchId,fecha,archivo:filename,msg:`${filas} ventas importadas — ${pendingUnknown.filter((_,i)=>unknownResolutions[i]?.action==='add').length} art. nuevos${pendingMissing.length>0?', '+pendingMissing.length+' sin movimiento':''}`,tipo,filas});
 
-  // Guardar las ventas de este lote en su propia colección (evita límite 1MB)
-  const ventasNuevas = filas ? state.ventas.slice(-filas) : [];
-  const [inventarioGuardado, batchId] = await Promise.all([
-    save(),
-    saveVentasBatch(ventasNuevas, filename, _importBatchId)
-  ]);
+  // Guardar primero el inventario y revertir cualquier fallo antes de confirmar
+  // el lote de ventas. Así no queda una venta escrita sin reflejo de stock.
+  const inventarioGuardado = await save();
+  if (inventarioGuardado === false) {
+    Object.assign(state, snapshotImportacion);
+    await loadFromFirebase();
+    showSyncStatus('⚠ Importación cancelada: no se pudo guardar el inventario', 'error');
+    alert('La importación fue cancelada porque el inventario no se pudo guardar. No se creó el lote de ventas.');
+    return;
+  }
+
+  const batchId = await saveVentasBatch(ventasNuevas, filename, _importBatchId);
+  if (!batchId) {
+    Object.assign(state, snapshotImportacion);
+    await save();
+    await loadFromFirebase();
+    showSyncStatus('⚠ Importación revertida: no se pudo guardar el lote de ventas', 'error');
+    alert('La importación fue revertida porque no se pudo guardar el lote de ventas en Firestore.');
+    return;
+  }
+
+  kardexPendientes.forEach(movimiento => registrarMovimiento(movimiento));
   let movimientosMueblesGuardados = true;
   if (batchId) movimientosMueblesGuardados = await registrarVentasImportadasMuebles(ventasNuevas);
-  if (inventarioGuardado === false || !batchId || !movimientosMueblesGuardados) {
-    showSyncStatus('⚠ Importación incompleta: revisá el guardado y el historial de muebles', 'error');
+  if (!movimientosMueblesGuardados) {
+    showSyncStatus('⚠ Importación guardada, pero falló el historial de muebles', 'error');
   }
 
   pendingSalesData=null;pendingUnknown=[];pendingMissing=[];unknownResolutions={};
@@ -2247,19 +2289,21 @@ function buscarArticuloCompra() {
   const hayProvSep = prov && filtrados.some(i => (i.proveedor||'').toLowerCase() === prov);
 
   let html = '';
+  window._compraArticuloPorIndice ||= [];
   if (!slice.length) {
     html = `<div style="padding:10px 12px;font-size:12px;color:var(--text-secondary)">Sin resultados.</div>`;
   } else {
     let inOtros = false;
-    html = slice.map(i => {
+    html = slice.map((i,index) => {
       const esProv = prov && (i.proveedor||'').toLowerCase() === prov;
       let sep = '';
       if (hayProvSep && !esProv && !inOtros) {
         inOtros = true;
         sep = `<div style="padding:4px 12px;font-size:10px;font-weight:500;color:var(--text-hint);background:var(--bg-secondary);text-transform:uppercase;letter-spacing:.05em">Otros artículos</div>`;
       }
+      window._compraArticuloPorIndice[index]=i.codigo;
       return sep + `
-      <div onclick="seleccionarArticuloCompra('${i.codigo.replace(/'/g,"\'")}',event)"
+      <div onclick="seleccionarArticuloCompra(window._compraArticuloPorIndice[${index}],event)"
            style="padding:8px 12px;cursor:pointer;font-size:13px;display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--border)">
         <span style="font-family:var(--mono);font-size:11px;color:var(--text-secondary);width:90px;flex-shrink:0">${esc(i.codigo)}</span>
         <span style="flex:1">${esc(i.nombre)}${i.codigoProveedor?`<span style="display:block;font-size:11px;color:var(--text-hint)">Cód. proveedor: ${esc(i.codigoProveedor)}</span>`:''}</span>
@@ -2712,10 +2756,12 @@ function buscarArticuloAjuste() {
     .filter(i => !q || i.codigo.toLowerCase().includes(q) || i.nombre.toLowerCase().includes(q))
     .slice(0, 50);
   const res = document.getElementById('ajuste-art-results');
+  window._ajusteArticuloPorIndice=[];
   res.innerHTML = items.length
-    ? items.map(i => {
+    ? items.map((i,index) => {
         const disp = i.stockInicial - i.vendido;
-        return `<div onclick="seleccionarArticuloAjuste('${esc(i.codigo)}',event)"
+        window._ajusteArticuloPorIndice[index]=i.codigo;
+        return `<div onclick="seleccionarArticuloAjuste(window._ajusteArticuloPorIndice[${index}],event)"
           style="padding:9px 12px;cursor:pointer;display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--border);font-size:13px">
           <span style="font-family:var(--mono);font-size:11px;color:var(--text-secondary);width:90px;flex-shrink:0">${esc(i.codigo)}</span>
           <span style="flex:1">${esc(i.nombre)}</span>
@@ -3416,13 +3462,17 @@ function buscarArticuloEditVenta() {
     .filter(i => !q || i.codigo.toLowerCase().includes(q) || i.nombre.toLowerCase().includes(q))
     .slice(0, 50);
   const res = document.getElementById('ev-art-results');
+  window._editVentaArticuloPorIndice ||= [];
   res.innerHTML = items.length
-    ? items.map(i => `
-        <div onclick="seleccionarArtEditVenta('${esc(i.codigo)}',event)"
+    ? items.map((i,index) => {
+        window._editVentaArticuloPorIndice[index]=i.codigo;
+        return `
+        <div onclick="seleccionarArtEditVenta(window._editVentaArticuloPorIndice[${index}],event)"
           style="padding:8px 12px;cursor:pointer;font-size:13px;display:flex;gap:10px;border-bottom:1px solid var(--border)">
           <span style="font-family:var(--mono);font-size:11px;color:var(--text-secondary);width:90px;flex-shrink:0">${esc(i.codigo)}</span>
           <span>${esc(i.nombre)}</span>
-        </div>`).join('')
+        </div>`;
+      }).join('')
     : '<div style="padding:10px 12px;font-size:12px;color:var(--text-secondary)">Sin resultados</div>';
   res.style.display = 'block';
 }
