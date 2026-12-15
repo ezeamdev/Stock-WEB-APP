@@ -1011,7 +1011,7 @@ function renderDashboard() {
           ${arts.slice(0,5).map(a=>`<span style="font-size:11px;background:var(--red-bg);color:var(--red-text);padding:2px 8px;border-radius:99px">${esc(a.nombre)} (${a.stockInicial-a.vendido})</span>`).join('')}
           ${arts.length>5?`<span style="font-size:11px;color:var(--text-hint)">+${arts.length-5} más</span>`:''}
         </div>
-      </div>`).join('');
+    </div>`).join('');
   }
 
   // ─── Stock crítico alta rotación
@@ -2203,12 +2203,16 @@ function renderSnapshots(){
     el.innerHTML='<div class="empty"><i class="ti ti-device-floppy"></i>No hay versiones guardadas aún. Se crean automáticamente antes de cada importación.</div>';
     return;
   }
-  el.innerHTML=snaps.map((s,i)=>`
+  window._snapshotIdPorIndice=[];
+  el.innerHTML=snaps.map((s,i)=>{
+    window._snapshotIdPorIndice[i]=s.id;
+    return `
     <div class="snapshot-item">
       <span class="snapshot-date">${esc(s.fecha||'—')}</span>
       <span class="snapshot-desc">${esc(s.desc||'Sin descripción')} ${i===0?'<span class="badge badge-new">más reciente</span>':''}</span>
-      <button class="snapshot-restore btn-sm" onclick="restoreSnapshot('${esc(s.id)}')"><i class="ti ti-restore"></i> Restaurar</button>
-    </div>`).join('');
+      <button class="snapshot-restore btn-sm" onclick="restoreSnapshot(window._snapshotIdPorIndice[${i}])"><i class="ti ti-restore"></i> Restaurar</button>
+    </div>`;
+  }).join('');
 }
 
 // ─── COMPRAS ─────────────────────────────────────────────────────────────────
@@ -2524,6 +2528,9 @@ async function confirmarCompra() {
     items: JSON.parse(JSON.stringify(compraItems)),
     total
   };
+  const snapshotInventario = JSON.parse(JSON.stringify(state.inventario || {}));
+  const snapshotImportLog = JSON.parse(JSON.stringify(state.importLog || []));
+  const snapshotCompras = JSON.parse(JSON.stringify(state.compras || []));
 
   // ── 2. Aplicar cambios al estado local (stock + historial) ──
   compraItems.forEach(x => {
@@ -2555,18 +2562,35 @@ async function confirmarCompra() {
   renderComprasHistorial();
   renderDashboard();
 
-  // ── 4. Persistir en Firebase (en segundo plano, sin bloquear) ──
+  // ── 4. Persistir primero el inventario y luego la factura
   showSyncStatus('Guardando…', 'loading');
   try {
-    await Promise.all([
-      fbCol('compras').doc(compraId).set(compra),
-      save()  // guarda inventario actualizado
-    ]);
+    const inventarioGuardado = await save();
+    if (inventarioGuardado === false) {
+      state.inventario = snapshotInventario;
+      state.importLog = snapshotImportLog;
+      state.compras = snapshotCompras;
+      saveLocal();
+      renderComprasHistorial();
+      renderDashboard();
+      showSyncStatus('Compra cancelada — inventario sin cambios', 'error');
+      alert('No se pudo guardar el inventario. La compra fue cancelada y no quedó registrada.');
+      return;
+    }
+    await fbCol('compras').doc(compraId).set(compra);
     showSyncStatus('Guardado ✓', 'ok');
   } catch(e) {
+    state.inventario = snapshotInventario;
+    state.importLog = snapshotImportLog;
+    state.compras = snapshotCompras;
+    try { await save(); } catch(saveError) {}
+    saveLocal();
+    renderComprasHistorial();
+    renderDashboard();
     showSyncStatus('Error al guardar en Firebase', 'error');
     console.error('Firebase save error:', e);
-    alert('La compra se registró localmente pero hubo un error al sincronizar con Firebase: ' + e.message + '\n\nVerificá las reglas de Firestore.');
+    alert('La compra no se pudo registrar en Firebase. Los cambios locales de stock fueron revertidos: ' + e.message);
+    return;
   }
 
   alert(`Compra confirmada. Se incrementó el stock de ${nItems} artículo(s).`);
@@ -2594,14 +2618,17 @@ function renderComprasHistorial() {
     el.innerHTML = '<div class="empty"><i class="ti ti-shopping-cart-off"></i>Aún no se registraron compras</div>';
     return;
   }
-  el.innerHTML = state.compras.map(c => `
+  window._compraIdPorIndice=[];
+  el.innerHTML= state.compras.map((c,index) => {
+    window._compraIdPorIndice[index]=c.id;
+    return `
     <div style="border:1px solid var(--border);border-radius:var(--radius);padding:1rem;margin-bottom:8px">
       <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;flex-wrap:wrap">
         <span style="font-weight:500">${esc(c.proveedor)}</span>
         ${c.nroFactura ? `<span class="tag">${esc(c.nroFactura)}</span>` : ''}
         <span style="font-size:12px;color:var(--text-secondary)">${esc(c.fecha)}</span>
         <span style="margin-left:auto;font-weight:500;color:var(--blue)">$${c.total.toLocaleString('es-AR',{minimumFractionDigits:2})}</span>
-        <button onclick="eliminarCompra('${esc(c.id)}')"
+        <button onclick="eliminarCompra(window._compraIdPorIndice[${index}])"
           style="padding:3px 8px;font-size:11px;color:var(--red-text);border-color:#6A1010;background:var(--red-bg)">
           <i class="ti ti-trash"></i> Eliminar
         </button>
@@ -2612,7 +2639,8 @@ function renderComprasHistorial() {
             ${esc(x.nombre)} <strong>×${x.cant}</strong>
           </span>`).join('')}
       </div>
-    </div>`).join('');
+    </div>`;
+  }).join('');
 }
 
 // ─── ELIMINAR COMPRA ──────────────────────────────────────────────────────────
@@ -2640,9 +2668,10 @@ async function eliminarCompra(id) {
 
   showSyncStatus('Eliminando y revirtiendo stock…', 'loading');
   try {
+    const inventarioNuevo = JSON.parse(JSON.stringify(state.inventario));
     afectados.forEach(x => {
-      const item = state.inventario[x.codigo];
-      item.stockInicial = Math.max(item.vendido, item.stockInicial - x.cant);
+      const item = inventarioNuevo[x.codigo];
+      if (item) item.stockInicial = Math.max(item.vendido, item.stockInicial - x.cant);
     });
 
     const user = window._currentUser || { name: '—', email: '' };
@@ -2653,14 +2682,27 @@ async function eliminarCompra(id) {
       motivoEliminacion: motivo.trim(),
     };
 
-    await Promise.all([
-      fbCol('data').doc('main').set({
-        inventario: state.inventario, importLog: state.importLog,
-        updatedAt: new Date().toISOString()
-      }),
-      // Soft delete: update en vez de delete — el documento persiste
-      fbCol('compras').doc(id).update(eliminadoMeta),
-    ]);
+    const nuevoUpdatedAt = new Date().toISOString();
+    await fbDb.runTransaction(async tx => {
+      const mainRef = fbCol('data').doc('main');
+      const compraRef = fbCol('compras').doc(id);
+      const [mainSnap, compraSnap] = await Promise.all([tx.get(mainRef), tx.get(compraRef)]);
+      if (!compraSnap.exists) throw new Error('La compra ya no existe.');
+      const remoto = mainSnap.exists ? mainSnap.data() : null;
+      if (state._mainVersion && remoto?.updatedAt && remoto.updatedAt !== state._mainVersion) {
+        const error = new Error('Otro usuario modificó el inventario mientras intentabas eliminar la compra.');
+        error.code = 'optimistic-lock-conflict';
+        throw error;
+      }
+      tx.set(mainRef, {
+        inventario: inventarioNuevo,
+        importLog: state.importLog,
+        updatedAt: nuevoUpdatedAt,
+      });
+      tx.update(compraRef, eliminadoMeta);
+    });
+    state._mainVersion = nuevoUpdatedAt;
+    state.inventario = inventarioNuevo;
 
     // En memoria: sacar de la lista activa (igual que antes, pero el dato
     // sigue existiendo en Firestore para auditoría/restauración)
@@ -2866,6 +2908,8 @@ async function confirmarAjuste() {
     vendidoAlMomento: item.vendido,
     nota
   };
+  const snapshotInventario = JSON.parse(JSON.stringify(state.inventario || {}));
+  const snapshotAjustes = JSON.parse(JSON.stringify(state.ajustes || []));
 
   // Aplicar al inventario
   state.inventario[ajusteArtSeleccionado].stockInicial = item.vendido + nuevo;
@@ -2882,14 +2926,19 @@ async function confirmarAjuste() {
   });
 
   try {
-    await Promise.all([
-      fbCol('ajustes').doc(ajuste.id).set({
-        ...ajuste, ts: firebase.firestore.FieldValue.serverTimestamp()
-      }),
-      save()
-    ]);
+    const inventarioGuardado = await save();
+    if (inventarioGuardado === false) throw new Error('No se pudo guardar el inventario.');
+    await fbCol('ajustes').doc(ajuste.id).set({
+      ...ajuste, ts: firebase.firestore.FieldValue.serverTimestamp()
+    });
     showSyncStatus('Ajuste guardado ✓', 'ok');
   } catch(e) {
+    state.inventario = snapshotInventario;
+    state.ajustes = snapshotAjustes;
+    try { await save(); } catch(saveError) {}
+    saveLocal();
+    renderAjustesHistorial();
+    renderDashboard();
     showSyncStatus('⚠ Error Firebase', 'error');
     console.error('confirmarAjuste:', e);
   }
@@ -2932,7 +2981,9 @@ function renderAjustesHistorial() {
     return;
   }
 
-  el.innerHTML = ajustes.map(a => {
+  window._ajusteIdPorIndice=[];
+  el.innerHTML = ajustes.map((a,index) => {
+    window._ajusteIdPorIndice[index]=a.id;
     const diffColor = a.diferencia > 0 ? 'var(--green-text)' : a.diferencia < 0 ? 'var(--red-text)' : 'var(--text-secondary)';
     const diffIcon  = a.diferencia > 0 ? '↑' : a.diferencia < 0 ? '↓' : '=';
     const diffStr   = a.diferencia > 0 ? `+${a.diferencia}` : String(a.diferencia);
@@ -2948,8 +2999,8 @@ function renderAjustesHistorial() {
           <span style="font-size:11px;padding:2px 8px;border-radius:99px;background:var(--bg-secondary);color:var(--text-secondary)">${modoLabel}</span>
           <span style="font-size:13px;font-weight:500;color:${diffColor}">${diffIcon} ${diffStr} u.</span>
           <span style="font-size:12px;color:var(--text-secondary)">${a.stockAnterior} → <strong>${a.stockNuevo}</strong></span>
-          <button class="btn-icon btn-sm" title="Editar ajuste" onclick="abrirEditAjuste('${esc(a.id)}')"><i class="ti ti-edit"></i></button>
-          <button class="btn-icon btn-sm" title="Eliminar ajuste" style="color:var(--red-text);border:none;background:none" onclick="eliminarAjuste('${esc(a.id)}')"><i class="ti ti-trash"></i></button>
+          <button class="btn-icon btn-sm" title="Editar ajuste" onclick="abrirEditAjuste(window._ajusteIdPorIndice[${index}])"><i class="ti ti-edit"></i></button>
+          <button class="btn-icon btn-sm" title="Eliminar ajuste" style="color:var(--red-text);border:none;background:none" onclick="eliminarAjuste(window._ajusteIdPorIndice[${index}])"><i class="ti ti-trash"></i></button>
         </div>
       </div>
       <div style="display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--text-secondary)">
@@ -3576,12 +3627,12 @@ async function guardarEditVenta() {
   // ── 7. Persistir en Firestore ─────────────────────────────────────────────
   let ventaPersistida = false;
   try {
-    const promises = [save()]; // siempre guardar inventario (vendido cambió)
+    const inventarioGuardado = await save();
+    if (inventarioGuardado === false) throw new Error('No se pudo guardar el inventario.');
     if (batchId && rowIndex !== undefined) {
       // Actualizar la fila exacta dentro del batch de ventas
-      promises.push(_actualizarRowEnBatch(batchId, rowIndex, ventaActualizada));
+      await _actualizarRowEnBatch(batchId, rowIndex, ventaActualizada);
     }
-    await Promise.all(promises);
     ventaPersistida = Boolean(batchId && rowIndex !== undefined);
     if (ventaPersistida && !await sincronizarEdicionVentaMueble(ventaOriginal, ventaActualizada)) {
       showSyncStatus('⚠ Venta editada, pero falló la actualización del historial del mueble', 'error');
@@ -3657,11 +3708,11 @@ async function eliminarVenta(btn) {
   // ── 4. Persistir en Firestore ─────────────────────────────────────────────
   let ventaPersistida = false;
   try {
-    const promises = [save()]; // actualizar inventario (vendido cambió)
+    const inventarioGuardado = await save();
+    if (inventarioGuardado === false) throw new Error('No se pudo guardar el inventario.');
     if (batchId && rowIndex !== undefined) {
-      promises.push(_eliminarRowDeBatch(batchId, rowIndex));
+      await _eliminarRowDeBatch(batchId, rowIndex);
     }
-    await Promise.all(promises);
     ventaPersistida = Boolean(batchId && rowIndex !== undefined);
     if (ventaPersistida && !await anularMovimientoVentaMueble(v, 'eliminacion')) {
       showSyncStatus('⚠ Venta eliminada, pero falló la actualización del historial del mueble', 'error');
@@ -3762,10 +3813,9 @@ async function guardarEditAjuste() {
 
   showSyncStatus('Guardando…', 'loading');
   try {
-    await Promise.all([
-      fbCol('ajustes').doc(id).update({ nota, stockNuevo: nuevoStock, diferencia: nuevaDif, cantidadAjuste: nuevaCant, editadoEn: updatedAjuste.editadoEn }),
-      save()
-    ]);
+    const inventarioGuardado = await save();
+    if (inventarioGuardado === false) throw new Error('No se pudo guardar el inventario.');
+    await fbCol('ajustes').doc(id).update({ nota, stockNuevo: nuevoStock, diferencia: nuevaDif, cantidadAjuste: nuevaCant, editadoEn: updatedAjuste.editadoEn });
     showSyncStatus('Ajuste editado ✓', 'ok');
   } catch(e) { showSyncStatus('⚠ Error', 'error'); console.error(e); }
 
@@ -3799,15 +3849,14 @@ async function eliminarAjuste(id) {
   showSyncStatus('Eliminando…', 'loading');
   try {
     const user = window._currentUser || { name: '—' };
+    const inventarioGuardado = await save();
+    if (inventarioGuardado === false) throw new Error('No se pudo guardar el inventario.');
     // Soft delete: marcar en vez de borrar — conserva trazabilidad completa
-    await Promise.all([
-      fbCol('ajustes').doc(id).update({
-        eliminado: true,
-        eliminadoEn: new Date().toISOString(),
-        eliminadoPor: user.name,
-      }),
-      save()
-    ]);
+    await fbCol('ajustes').doc(id).update({
+      eliminado: true,
+      eliminadoEn: new Date().toISOString(),
+      eliminadoPor: user.name,
+    });
     showSyncStatus('Ajuste eliminado ✓', 'ok');
   } catch(e) { showSyncStatus('⚠ Error', 'error'); console.error(e); }
   renderAjustesHistorial(); renderDashboard();
@@ -4255,8 +4304,10 @@ function renderDiagnostico(diag) {
     </div>`;
   }).join('');
 
-  document.getElementById('diag-results').innerHTML = diag.checks.map(c => {
+  window._diagRestoreCodigos=[];
+  document.getElementById('diag-results').innerHTML = diag.checks.map((c,checkIndex) => {
     const meta = DIAG_STATUS[c.estado] || DIAG_STATUS.unverified;
+    window._diagRestoreCodigos[checkIndex]=c.restoreCodigos || [];
     return `
     <div style="border:1px solid var(--border);border-left:3px solid ${meta.color};border-radius:var(--radius);padding:.85rem 1rem;margin-bottom:8px">
       <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
@@ -4268,7 +4319,7 @@ function renderDiagnostico(diag) {
       <div style="font-size:12px;color:var(--text-secondary);margin-left:24px">${esc(c.detalle)}</div>
       ${!['ok', 'informative'].includes(c.estado) && c.solucion && c.solucion !== '—' ? `<div style="font-size:11px;color:var(--orange);margin-left:24px;margin-top:4px"><i class="ti ti-bulb"></i> ${esc(c.solucion)}</div>` : ''}
       ${c.restoreCodigos ? `<div style="margin-left:24px;margin-top:6px;display:flex;flex-wrap:wrap;gap:4px">
-        ${c.restoreCodigos.map(cod => `<button onclick="restaurarArticulo('${esc(cod)}')" style="font-size:10px;padding:2px 8px"><i class="ti ti-arrow-back-up"></i> ${esc(cod)}</button>`).join('')}
+        ${c.restoreCodigos.map((cod,codIndex) => `<button onclick="restaurarArticulo(window._diagRestoreCodigos[${checkIndex}][${codIndex}])" style="font-size:10px;padding:2px 8px"><i class="ti ti-arrow-back-up"></i> ${esc(cod)}</button>`).join('')}
       </div>` : ''}
     </div>`;
   }).join('');

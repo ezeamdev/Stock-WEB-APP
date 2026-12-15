@@ -72,7 +72,9 @@ function renderMuebles() {
     return;
   }
 
-  tbody.innerHTML = filtered.map(mueble => {
+  window._muebleArticuloPorIndice=[];
+  tbody.innerHTML = filtered.map((mueble,index) => {
+    window._muebleArticuloPorIndice[index]=mueble.articuloId;
     const articulo = articulosPorId.get(mueble.articuloId);
     const nombre = articulo?.nombre || mueble.nombre || 'Artículo no disponible';
     const medidas = [
@@ -87,9 +89,9 @@ function renderMuebles() {
       : '<span class="mueble-no-image"><i class="ti ti-photo"></i></span>';
     const ultimoMovimiento = resumenUltimoMovimientoMueble(mueble);
     const acciones = mueble.eliminado
-      ? `<button class="btn-sm" onclick="restaurarMueble('${esc(mueble.articuloId)}')"><i class="ti ti-restore"></i> Restaurar</button>`
-      : `<button class="btn-sm" onclick="abrirFormularioMueble('${esc(mueble.articuloId)}')"><i class="ti ti-edit"></i> Editar</button>
-        <button class="btn-sm" style="color:var(--red-text)" onclick="eliminarMueble('${esc(mueble.articuloId)}')"><i class="ti ti-trash"></i> Eliminar</button>`;
+      ? `<button class="btn-sm" onclick="restaurarMueble(window._muebleArticuloPorIndice[${index}])"><i class="ti ti-restore"></i> Restaurar</button>`
+      : `<button class="btn-sm" onclick="abrirFormularioMueble(window._muebleArticuloPorIndice[${index}])"><i class="ti ti-edit"></i> Editar</button>
+        <button class="btn-sm" style="color:var(--red-text)" onclick="eliminarMueble(window._muebleArticuloPorIndice[${index}])"><i class="ti ti-trash"></i> Eliminar</button>`;
     return `<tr>
       <td>${foto}</td>
       <td><strong>${esc(nombre)}</strong><div class="mueble-code">${esc(articulo?.codigo || mueble.codigo || '')}</div></td>
@@ -98,7 +100,7 @@ function renderMuebles() {
       <td>${caracteristicas.length ? caracteristicas.join(' · ') : '<span class="mueble-muted">—</span>'}</td>
       <td>${ultimoMovimiento}</td>
       <td>
-        <button class="btn-sm" onclick="verHistorialMueble('${esc(mueble.articuloId)}')"><i class="ti ti-history"></i> Historial</button>
+        <button class="btn-sm" onclick="verHistorialMueble(window._muebleArticuloPorIndice[${index}])"><i class="ti ti-history"></i> Historial</button>
         ${acciones}
       </td>
     </tr>`;
