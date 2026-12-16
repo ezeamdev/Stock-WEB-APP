@@ -1,6 +1,6 @@
 firebase.initializeApp({
   apiKey: "AIzaSyAfwKjywvjqebDg9bX1Z6UGB2CZEbcSl5o",
-  authDomain: "todopuros-stock.firebaseapp.com",
+  authDomain: "stock-todopuros.netlify.app",
   projectId: "todopuros-stock",
   storageBucket: "todopuros-stock.firebasestorage.app",
   messagingSenderId: "185446759679",
