@@ -39,26 +39,3 @@ administrativos y accesos al historial de movimientos.
 
 Los cambios de perfiles se administran desde Firebase Console; la aplicación no
 permite que usuarios se asignen o eleven su propio rol.
-
-## Inicio de sesión en Safari para iPhone
-
-La app se sirve desde Netlify y Firebase Authentication usa otro dominio. Safari
-puede bloquear el almacenamiento entre esos sitios. El archivo `_redirects`
-configura un proxy de Netlify para que las solicitudes de ayuda de Firebase Auth
-se atiendan bajo el dominio de la app; `assets/js/firebase.js` usa ese mismo
-dominio como `authDomain`.
-
-Antes de publicar ese cambio:
-
-1. En Firebase Console → Authentication → Settings → Authorized domains, agrega
-   `stock-todopuros.netlify.app`.
-2. En Google Cloud Console → APIs & Services → Credentials, abre el cliente
-   OAuth web usado por Google Sign-In. Agrega el dominio
-   `https://stock-todopuros.netlify.app` en Authorized JavaScript origins y
-   esta URI en Authorized redirect URIs:
-   `https://stock-todopuros.netlify.app/__/auth/handler`
-3. Publica el cambio de la app en Netlify y prueba el inicio de sesión desde
-   Safari en iPhone.
-
-Mantén también autorizado `todopuros-stock.firebaseapp.com`; otras versiones o
-entornos de la app todavía podrían usar el dominio original de Firebase.
