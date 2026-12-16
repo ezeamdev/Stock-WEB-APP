@@ -13,21 +13,79 @@ const fbProvider = new firebase.auth.GoogleAuthProvider();
 
 fbAuth.onAuthStateChanged(async user => {
   if (user) {
-    document.getElementById("auth-screen").style.display = "none";
-    document.getElementById("app-content").style.display = "block";
-    document.getElementById("user-name").textContent = user.displayName || user.email;
-    const av = document.getElementById("user-avatar");
-    av.style.display = user.photoURL ? "block" : "none";
-    if (user.photoURL) av.src = user.photoURL;
-    // Guardar referencia al usuario actual para auditoría (ajustes, etc.)
-    window._currentUser = { email: user.email, name: user.displayName || user.email };
-    renderSandboxUI(); // mostrar banner/botón correcto desde el inicio
-    await runMigrations(); // aplicar migraciones de esquema pendientes (ver sección 8)
-    await loadFromFirebase();
-    renderDashboard();
+    const loginButton = document.getElementById("login-btn");
+    const authError = document.getElementById("auth-error");
+    loginButton.disabled = true;
+    loginButton.innerHTML = '<i class="ti ti-loader-2"></i> Verificando acceso...';
+    try {
+      const profileSnap = await fbDb.collection("userProfiles").doc(user.uid).get();
+      const profile = profileSnap.exists ? profileSnap.data() : null;
+      if (!profile || profile.enabled !== true || !["admin", "viewer"].includes(profile.role)) {
+        throw new Error("Tu cuenta todavía no tiene un perfil habilitado. Contactá al administrador.");
+      }
+
+      window._userRole = profile.role;
+      window._currentUser = {
+        uid: user.uid,
+        email: user.email,
+        name: user.displayName || user.email,
+        role: profile.role,
+      };
+      document.body.classList.toggle("viewer-mode", profile.role === "viewer");
+      document.getElementById("user-name").textContent = user.displayName || user.email;
+      document.getElementById("user-role-label").textContent =
+        profile.role === "viewer" ? "Solo lectura" : "Administrador";
+      document.getElementById("user-role-label").style.display = "inline-block";
+      const avatar = document.getElementById("user-avatar");
+      avatar.style.display = user.photoURL ? "block" : "none";
+      if (user.photoURL) avatar.src = user.photoURL;
+      document.getElementById("auth-signout-btn").style.display = "none";
+      authError.style.display = "none";
+
+      renderSandboxUI();
+      if (profile.role === "admin") await runMigrations();
+      await loadFromFirebase();
+      document.getElementById("auth-screen").style.display = "none";
+      document.getElementById("app-content").style.display = "block";
+      if (profile.role === "viewer") {
+        switchView("inventario");
+        renderInventarioTable();
+      } else {
+        renderDashboard();
+      }
+    } catch (error) {
+      window._userRole = null;
+      window._currentUser = null;
+      document.body.classList.remove("viewer-mode");
+      document.getElementById("app-content").style.display = "none";
+      document.getElementById("auth-screen").style.display = "flex";
+      authError.textContent = error.message || "No se pudo verificar tu perfil. Contactá al administrador.";
+      authError.style.display = "block";
+      document.getElementById("auth-signout-btn").style.display = "inline-flex";
+      console.error("[auth] No se pudo verificar el perfil:", error.code, error.message);
+    } finally {
+      loginButton.disabled = false;
+      loginButton.innerHTML = '<i class="ti ti-brand-google"></i> Ingresar con Google';
+    }
   } else {
+    window._userRole = null;
+    window._currentUser = null;
+    document.body.classList.remove("viewer-mode");
     document.getElementById("auth-screen").style.display = "flex";
     document.getElementById("app-content").style.display = "none";
+    document.getElementById("user-role-label").style.display = "none";
+    document.getElementById("auth-signout-btn").style.display = "none";
+    document.getElementById("auth-error").style.display = "none";
+    state.inventario = {};
+    state.importLog = [];
+    state.ventas = [];
+    state.ventasAll = [];
+    state.snapshots = [];
+    state.compras = [];
+    state.ajustes = [];
+    state.kardex = [];
+    state.muebles = [];
+    state.muebleMovimientos = [];
   }
 });
 

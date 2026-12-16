@@ -1,0 +1,221 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthorizedEmail() {
+      return request.auth != null
+          && request.auth.token.email in [
+               'espinosajuanc@gmail.com',
+               'ezemattos19@gmail.com',
+               'espinosajuan@todopuros.com.ar',
+               'leoneladriancristofori@gmail.com',
+               'julianfzc@gmail.com',
+               'javier.santamaria@todopuros.com',
+               'javierssantamaria@gmail.com'
+             ];
+    }
+
+    function hasUserProfile() {
+      return request.auth != null
+          && exists(/databases/$(database)/documents/userProfiles/$(request.auth.uid));
+    }
+
+    function userProfile() {
+      return get(/databases/$(database)/documents/userProfiles/$(request.auth.uid)).data;
+    }
+
+    // Keep existing allowlisted users as admins unless a profile explicitly
+    // changes their role or disables their access.
+    function isAdmin() {
+      return isAuthorizedEmail()
+          && (!hasUserProfile()
+              || (userProfile().enabled == true && userProfile().role == 'admin'));
+    }
+
+    function isViewer() {
+      return request.auth != null
+          && hasUserProfile()
+          && userProfile().enabled == true
+          && userProfile().role == 'viewer';
+    }
+
+    function isValidDataMain() {
+      let d = request.resource.data;
+      return d.keys().hasAll(['inventario', 'importLog', 'updatedAt'])
+          && d.inventario is map
+          && d.importLog is list
+          && d.updatedAt is string;
+    }
+
+    function isValidArticulo() {
+      let d = request.resource.data;
+      return d.keys().hasAll(['codigo', 'nombre', 'stockInicial', 'vendido', 'umbral'])
+          && d.codigo is string  && d.codigo.size() > 0  && d.codigo.size() <= 60
+          && d.nombre is string  && d.nombre.size() > 0  && d.nombre.size() <= 250
+          && d.stockInicial is number && d.stockInicial >= 0
+          && d.vendido is number      && d.vendido >= 0
+          && d.umbral is number       && d.umbral >= 0;
+    }
+
+    function isValidVentaBatch() {
+      let d = request.resource.data;
+      return d.keys().hasAll(['filename', 'rows'])
+          && d.filename is string
+          && d.rows is list;
+    }
+
+    function isValidCompra() {
+      let d = request.resource.data;
+      return d.keys().hasAll(['id', 'fecha', 'proveedor', 'items', 'total'])
+          && d.proveedor is string
+          && d.items is list
+          && d.total is number && d.total >= 0;
+    }
+
+    function isValidAjuste() {
+      let d = request.resource.data;
+      return d.keys().hasAll(['id', 'modo', 'articulo', 'stockAnterior', 'stockNuevo', 'diferencia', 'usuario', 'nota'])
+          && d.modo in ['conteo', 'ingreso', 'egreso']
+          && d.articulo is map
+          && d.stockAnterior is number
+          && d.stockNuevo is number && d.stockNuevo >= 0
+          && d.diferencia is number
+          && d.usuario is string
+          && d.nota is string && d.nota.size() > 0;
+    }
+
+    function isValidKardexMov() {
+      let d = request.resource.data;
+      return d.keys().hasAll(['id', 'ts', 'tipo', 'articulo', 'usuario'])
+          && d.tipo in ['VENTA','NCV','NDV','COMPRA','AJUSTE_INGRESO','AJUSTE_EGRESO','AJUSTE_CONTEO']
+          && d.articulo is map
+          && d.usuario is string
+          && d.ts is number;
+    }
+
+    function isValidHistorialArticulo() {
+      let d = request.resource.data;
+      return d.keys().hasAll(['codigoArticulo', 'campo', 'usuario'])
+          && d.codigoArticulo is string
+          && d.campo is string
+          && d.usuario is string;
+    }
+
+    // An account can read only its own profile to determine its role.
+    // Profile changes are made by an admin (or directly in Firebase Console
+    // during initial setup); users cannot grant themselves access.
+    match /userProfiles/{uid} {
+      allow get: if (request.auth != null && request.auth.uid == uid) || isAdmin();
+      allow list: if isAdmin();
+      allow create, update, delete: if isAdmin();
+    }
+
+    // Viewers can read only the production inventory document. Admins retain
+    // the existing validated production and sandbox access.
+    match /data/main {
+      allow read: if isAdmin() || isViewer();
+      allow create, update: if isAdmin() && isValidDataMain();
+      allow delete: if false;
+    }
+    match /data/meta {
+      allow read, write: if isAdmin();
+    }
+    match /data/{docId} {
+      allow read, write: if isAdmin() && docId != 'main' && docId != 'meta';
+    }
+
+    match /inventario/{codigo} {
+      allow read: if isAdmin();
+      allow create, update: if isAdmin() && isValidArticulo();
+      allow delete: if false;
+    }
+
+    match /ventas/{importId} {
+      allow read: if isAdmin();
+      allow create, update: if isAdmin() && isValidVentaBatch();
+      allow delete: if false;
+    }
+
+    match /compras/{compraId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin() && isValidCompra();
+      allow update: if isAdmin();
+      allow delete: if false;
+    }
+
+    match /snapshots/{snapId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /ajustes/{ajusteId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin() && isValidAjuste();
+      allow update: if isAdmin();
+      allow delete: if false;
+    }
+
+    match /kardex/{movId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin() && isValidKardexMov();
+      allow update: if isAdmin();
+      allow delete: if false;
+    }
+
+    match /historialArticulos/{histId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin() && isValidHistorialArticulo();
+      allow update, delete: if false;
+    }
+
+    match /muebles/{id} {
+      allow read, create, update: if isAdmin();
+      allow delete: if false;
+    }
+
+    match /mueblesMovimientos/{id} {
+      allow read, create, update: if isAdmin();
+      allow delete: if false;
+    }
+
+    // SANDBOX
+    match /sandbox_muebles/{id} {
+      allow read, write: if isAdmin();
+    }
+    match /sandbox_mueblesMovimientos/{id} {
+      allow read, write: if isAdmin();
+    }
+    match /sandbox_data/main {
+      allow read: if isAdmin();
+      allow create, update: if isAdmin() && isValidDataMain();
+      allow delete: if false;
+    }
+    match /sandbox_data/{docId} {
+      allow read, write: if isAdmin() && docId != 'main';
+    }
+    match /sandbox_inventario/{codigo} {
+      allow read, write: if isAdmin();
+    }
+    match /sandbox_ventas/{importId} {
+      allow read, write: if isAdmin();
+    }
+    match /sandbox_compras/{compraId} {
+      allow read, write: if isAdmin();
+    }
+    match /sandbox_snapshots/{snapId} {
+      allow read, write: if isAdmin();
+    }
+    match /sandbox_ajustes/{ajusteId} {
+      allow read, write: if isAdmin();
+    }
+    match /sandbox_kardex/{movId} {
+      allow read, write: if isAdmin();
+    }
+    match /sandbox_historialArticulos/{histId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

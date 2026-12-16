@@ -400,22 +400,47 @@ async function loadFromFirebase() {
   showSyncStatus("Cargando…", "loading");
 
   // Limpiar ventas legacy de versiones anteriores (libera espacio en localStorage)
-  purgeLegacyVentas();
+  const isViewer = window._userRole === 'viewer';
+  state._viewerLoadError = null;
+  const viewerErrorEl = document.getElementById('viewer-load-error');
+  if (viewerErrorEl) {
+    viewerErrorEl.style.display = 'none';
+    viewerErrorEl.textContent = '';
+  }
+  if (!isViewer) purgeLegacyVentas();
 
   // Mostrar datos cacheados inmediatamente para que la UI nunca quede en blanco
-  const hasLocalInventory = loadLocal();
+  const hasLocalInventory = isViewer ? false : loadLocal();
+  if (isViewer) {
+    state.inventario = {};
+    state.importLog = [];
+    state.ventas = [];
+    state.ventasAll = [];
+    state.snapshots = [];
+    state.compras = [];
+    state.ajustes = [];
+    state.kardex = [];
+    state.muebles = [];
+    state.muebleMovimientos = [];
+  }
 
   try {
     // data/main — solo inventario e importLog (sin ventas → evita límite 1MB)
-    const mainSnap = await fbCol("data").doc("main").get();
+    const mainSnap = await fbCol("data", isViewer ? false : isSandboxMode()).doc("main").get();
     if (mainSnap.exists) {
       const p = mainSnap.data();
       state.inventario = p.inventario  || {};
-      state.importLog  = p.importLog   || [];
+      state.importLog  = isViewer ? [] : (p.importLog || []);
       state._mainVersion = p.updatedAt || null; // para optimistic locking en save()
       state._inventoryLoadStatus = mainSnap.metadata.fromCache ? 'unverified' : 'synced';
     } else {
       state._inventoryLoadStatus = hasLocalInventory ? 'unverified' : 'synced';
+    }
+
+    if (isViewer) {
+      state._firebaseLoadStatus = 'synced';
+      showSyncStatus("Inventario sincronizado ✓", "ok");
+      return;
     }
 
     try {
@@ -463,10 +488,23 @@ async function loadFromFirebase() {
   } catch(e) {
     state._firebaseLoadStatus = 'error';
     state._inventoryLoadStatus = 'unverified';
+    if (isViewer) {
+      state.inventario = {};
+      state.importLog = [];
+      state._viewerLoadError = e;
+      if (viewerErrorEl) {
+        viewerErrorEl.textContent = e.code === 'permission-denied'
+          ? 'No se pudo leer el inventario: Firestore rechazó el acceso. Publicá las reglas actualizadas y verificá que userProfiles/{UID} tenga role: "viewer" y enabled: true. No se mostrarán datos locales.'
+          : 'No se pudo cargar el inventario desde Firestore. Verificá tu conexión e intentá recargar. No se mostrarán datos locales.';
+        viewerErrorEl.style.display = 'flex';
+      }
+    }
     if (state._mueblesLoadStatus === 'loading') state._mueblesLoadStatus = 'error';
-    showSyncStatus(e.code === 'permission-denied'
-      ? '⚠ Permiso denegado — datos locales'
-      : '⚠ Sin conexión — datos locales', 'error');
+    showSyncStatus(isViewer
+      ? '⚠ Error cargando inventario'
+      : e.code === 'permission-denied'
+        ? '⚠ Permiso denegado — datos locales'
+        : '⚠ Sin conexión — datos locales', 'error');
     console.error("Firebase load:", e.code, e.message);
   }
 }
@@ -574,6 +612,7 @@ function showSyncStatus(msg, type) {
 
 // ─── NAVIGATION ──────────────────────────────────────────────────────────────
 function switchView(v) {
+  if (window._userRole === 'viewer' && v !== 'inventario') return;
   document.querySelectorAll('.view').forEach(el=>el.classList.remove('active'));
   document.querySelectorAll('.nav-btn').forEach(el=>el.classList.remove('active'));
   document.getElementById('view-'+v).classList.add('active');
@@ -1181,7 +1220,12 @@ function renderInventarioTable() {
   const tbody=document.getElementById('inventario-tbody');
   const pagination=document.getElementById('inventario-pagination');
   if(!items.length){
-    tbody.innerHTML=`<tr><td colspan="9"><div class="empty"><i class="ti ti-database-off"></i>${!Object.keys(state.inventario).length?'Cargá la base de datos primero':'Sin resultados'}</div></td></tr>`;
+    const emptyMessage = state._viewerLoadError
+      ? 'No se pudo cargar el inventario. Revisá el aviso de arriba.'
+      : !Object.keys(state.inventario).length
+        ? 'Cargá la base de datos primero'
+        : 'Sin resultados';
+    tbody.innerHTML=`<tr><td colspan="9"><div class="empty"><i class="ti ti-database-off"></i>${esc(emptyMessage)}</div></td></tr>`;
     pagination.innerHTML='';
     return;
   }
@@ -1202,10 +1246,12 @@ function renderInventarioTable() {
       <td style="text-align:right;color:var(--text-secondary)">${i.vendido}</td>
       <td style="text-align:right;font-weight:500">${disp}</td>
       <td>${badge(est)}</td>
-      <td style="text-align:right"><input type="number" min="0" value="${i.umbral}" style="width:58px;text-align:right;font-size:12px;padding:3px 6px" onchange="updateUmbral(window._inventarioCodigoPorIndice[${index}],this.value)"></td>
+      <td style="text-align:right">${window._userRole === 'viewer'
+        ? esc(i.umbral)
+        : `<input type="number" min="0" value="${i.umbral}" style="width:58px;text-align:right;font-size:12px;padding:3px 6px" onchange="updateUmbral(window._inventarioCodigoPorIndice[${index}],this.value)">`}</td>
       <td style="font-size:11px;color:var(--text-secondary);white-space:nowrap">
         ${esc(ultMov)}
-        ${ultMov!=='—'?`<button class="btn-sm" style="font-size:10px;margin-left:4px;padding:1px 6px" onclick="verMovimientosArticulo(window._inventarioCodigoPorIndice[${index}])" title="Ver movimientos"><i class="ti ti-list-details"></i></button>`:''}
+        ${window._userRole !== 'viewer' && ultMov!=='—'?`<button class="btn-sm" style="font-size:10px;margin-left:4px;padding:1px 6px" onclick="verMovimientosArticulo(window._inventarioCodigoPorIndice[${index}])" title="Ver movimientos"><i class="ti ti-list-details"></i></button>`:''}
       </td>
     </tr>`;
   }).join('');

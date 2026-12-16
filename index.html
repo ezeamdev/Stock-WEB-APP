@@ -18,9 +18,11 @@
     <div class="auth-logo">TodoPuros<sup style="font-size:10px">®</sup></div>
     <div class="auth-sub">Gestión de Stock</div>
     <div class="auth-desc">El acceso está restringido al equipo de TodoPuros.<br>Ingresá con tu cuenta de Google autorizada.</div>
+    <p id="auth-error" class="auth-error" role="alert" style="display:none"></p>
     <button id="login-btn" class="primary" onclick="signInWithGoogle()">
       <i class="ti ti-brand-google"></i> Ingresar con Google
     </button>
+    <button id="auth-signout-btn" onclick="fbAuth.signOut()" style="display:none;margin-top:8px">Salir</button>
   </div>
 </div>
 
@@ -40,13 +42,14 @@
   <div class="header-actions">
     <button id="sandbox-toggle" onclick="toggleSandboxUI()" title="Cambiar entre Producción y Sandbox"
       style="font-size:11px;padding:5px 10px;border-radius:99px"></button>
+    <span id="user-role-label" class="tag" style="display:none"></span>
     <span id="sync-status" class="sync-status sync-loading">Cargando…</span>
     <div class="user-chip">
       <img id="user-avatar" class="user-avatar" src="" style="display:none" alt="">
       <span id="user-name" style="font-size:13px"></span>
       <span class="user-signout" onclick="signOutUser()">salir</span>
     </div>
-    <button onclick="showAddArticle()"><i class="ti ti-plus"></i> Nuevo artículo</button>
+    <button id="header-new-article" onclick="showAddArticle()"><i class="ti ti-plus"></i> Nuevo artículo</button>
   </div>
 </div>
 <div id="sandbox-banner" style="display:none;background:#3a2a00;border:1px solid var(--orange);color:var(--orange);
@@ -57,17 +60,17 @@
 
 <!-- NAV -->
 <nav class="nav">
-  <button class="nav-btn active" onclick="switchView('dashboard')"><i class="ti ti-chart-bar"></i><span>Dashboard</span></button>
-  <button class="nav-btn" onclick="switchView('basedatos')"><i class="ti ti-database"></i><span>Base de datos</span></button>
-  <button class="nav-btn" onclick="switchView('inventario')"><i class="ti ti-packages"></i><span>Inventario</span></button>
-  <button class="nav-btn" onclick="switchView('importar')"><i class="ti ti-upload"></i><span>Importar</span></button>
-  <button class="nav-btn" onclick="switchView('compras')"><i class="ti ti-shopping-cart"></i><span>Compras</span></button>
-  <button class="nav-btn" onclick="switchView('historial')"><i class="ti ti-history"></i><span>Historial</span></button>
-  <button class="nav-btn" onclick="switchView('snapshots')"><i class="ti ti-device-floppy"></i><span>Versiones</span></button>
-  <button class="nav-btn" onclick="switchView('ajustes')"><i class="ti ti-scale"></i><span>Ajustes</span></button>
-  <button class="nav-btn" onclick="switchView('kardex')"><i class="ti ti-list-details"></i><span>Kardex</span></button>
-  <button class="nav-btn" onclick="switchView('diagnostico')"><i class="ti ti-stethoscope"></i><span>Diagnóstico</span></button>
-  <button class="nav-btn" onclick="switchView('muebles')"><i class="ti ti-armchair"></i><span>Muebles</span></button>
+  <button class="nav-btn active" data-view="dashboard" onclick="switchView('dashboard')"><i class="ti ti-chart-bar"></i><span>Dashboard</span></button>
+  <button class="nav-btn" data-view="basedatos" onclick="switchView('basedatos')"><i class="ti ti-database"></i><span>Base de datos</span></button>
+  <button class="nav-btn" data-view="inventario" onclick="switchView('inventario')"><i class="ti ti-packages"></i><span>Inventario</span></button>
+  <button class="nav-btn" data-view="importar" onclick="switchView('importar')"><i class="ti ti-upload"></i><span>Importar</span></button>
+  <button class="nav-btn" data-view="compras" onclick="switchView('compras')"><i class="ti ti-shopping-cart"></i><span>Compras</span></button>
+  <button class="nav-btn" data-view="historial" onclick="switchView('historial')"><i class="ti ti-history"></i><span>Historial</span></button>
+  <button class="nav-btn" data-view="snapshots" onclick="switchView('snapshots')"><i class="ti ti-device-floppy"></i><span>Versiones</span></button>
+  <button class="nav-btn" data-view="ajustes" onclick="switchView('ajustes')"><i class="ti ti-scale"></i><span>Ajustes</span></button>
+  <button class="nav-btn" data-view="kardex" onclick="switchView('kardex')"><i class="ti ti-list-details"></i><span>Kardex</span></button>
+  <button class="nav-btn" data-view="diagnostico" onclick="switchView('diagnostico')"><i class="ti ti-stethoscope"></i><span>Diagnóstico</span></button>
+  <button class="nav-btn" data-view="muebles" onclick="switchView('muebles')"><i class="ti ti-armchair"></i><span>Muebles</span></button>
 </nav>
 
 <!-- DASHBOARD -->
@@ -209,6 +212,7 @@
 
 <!-- INVENTARIO -->
 <div id="view-inventario" class="view">
+  <div id="viewer-load-error" class="alert alert-red" role="alert"></div>
   <div class="search-row">
     <input type="text" id="search-input" placeholder="Buscar por código o nombre..." oninput="inventarioPage=0;renderInventarioTable()">
     <select id="filter-estado" onchange="inventarioPage=0;renderInventarioTable()">
