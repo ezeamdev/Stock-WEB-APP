@@ -39,10 +39,30 @@ service cloud.firestore {
           && userProfile().role == 'viewer';
     }
 
+    function isProductionInventoryMigrated() {
+      return exists(/databases/$(database)/documents/data/meta)
+          && get(/databases/$(database)/documents/data/meta).data.inventoryStorageVersion == 2;
+    }
+
+    function isSandboxInventoryMigrated() {
+      return exists(/databases/$(database)/documents/sandbox_data/meta)
+          && get(/databases/$(database)/documents/sandbox_data/meta).data.inventoryStorageVersion == 2;
+    }
+
+    function isProductionInventoryMigrationInProgress() {
+      return exists(/databases/$(database)/documents/data/meta)
+          && get(/databases/$(database)/documents/data/meta).data.inventoryStorageMigrationInProgress == true;
+    }
+
+    function isSandboxInventoryMigrationInProgress() {
+      return exists(/databases/$(database)/documents/sandbox_data/meta)
+          && get(/databases/$(database)/documents/sandbox_data/meta).data.inventoryStorageMigrationInProgress == true;
+    }
+
     function isValidDataMain() {
       let d = request.resource.data;
-      return d.keys().hasAll(['inventario', 'importLog', 'updatedAt'])
-          && d.inventario is map
+      return d.keys().hasAll(['importLog', 'updatedAt'])
+          && (!d.keys().hasAny(['inventario']) || d.inventario is map)
           && d.importLog is list
           && d.updatedAt is string;
     }
@@ -110,22 +130,26 @@ service cloud.firestore {
       allow create, update, delete: if isAdmin();
     }
 
-    // Viewers can read only the production inventory document. Admins retain
-    // the existing validated production and sandbox access.
+    // Viewers read the legacy document only until the verified cutover. After
+    // migration they can read article documents, but not admin metadata/logs.
     match /data/main {
-      allow read: if isAdmin() || isViewer();
-      allow create, update: if isAdmin() && isValidDataMain();
+      allow read: if isAdmin() || (isViewer() && !isProductionInventoryMigrated());
+      allow create, update: if isAdmin()
+          && isValidDataMain()
+          && (!isProductionInventoryMigrationInProgress() || !request.resource.data.keys().hasAny(['inventario']))
+          && (!isProductionInventoryMigrated() || !request.resource.data.keys().hasAny(['inventario']));
       allow delete: if false;
     }
     match /data/meta {
-      allow read, write: if isAdmin();
+      allow read: if isAdmin() || isViewer();
+      allow write: if isAdmin();
     }
     match /data/{docId} {
       allow read, write: if isAdmin() && docId != 'main' && docId != 'meta';
     }
 
     match /inventario/{codigo} {
-      allow read: if isAdmin();
+      allow read: if isAdmin() || isViewer();
       allow create, update: if isAdmin() && isValidArticulo();
       allow delete: if false;
     }
@@ -145,6 +169,9 @@ service cloud.firestore {
 
     match /snapshots/{snapId} {
       allow read, write: if isAdmin();
+      match /articulos/{codigo} {
+        allow read, write: if isAdmin();
+      }
     }
 
     match /ajustes/{ajusteId} {
@@ -186,7 +213,10 @@ service cloud.firestore {
     }
     match /sandbox_data/main {
       allow read: if isAdmin();
-      allow create, update: if isAdmin() && isValidDataMain();
+      allow create, update: if isAdmin()
+          && isValidDataMain()
+          && (!isSandboxInventoryMigrationInProgress() || !request.resource.data.keys().hasAny(['inventario']))
+          && (!isSandboxInventoryMigrated() || !request.resource.data.keys().hasAny(['inventario']));
       allow delete: if false;
     }
     match /sandbox_data/{docId} {
@@ -203,6 +233,9 @@ service cloud.firestore {
     }
     match /sandbox_snapshots/{snapId} {
       allow read, write: if isAdmin();
+      match /articulos/{codigo} {
+        allow read, write: if isAdmin();
+      }
     }
     match /sandbox_ajustes/{ajusteId} {
       allow read, write: if isAdmin();

@@ -191,19 +191,35 @@ async function runMigrations() {
     const metaSnap = await metaRef.get();
     const meta = metaSnap.exists ? metaSnap.data() : { schemaVersion: 1, historial: [] };
     let version = meta.schemaVersion || 1;
+    state._inventoryStorageVersion = Number(meta.inventoryStorageVersion) || 1;
 
     if (version >= SCHEMA_VERSION_ACTUAL) return; // nada pendiente
 
     // Migrar siempre desde la versión remota que se leyó, no desde una caché anterior.
     const mainSnap = await fbCol('data').doc('main').get();
-    if (mainSnap.exists) {
+    if (state._inventoryStorageVersion >= INVENTORY_STORAGE_VERSION) {
+      const inventorySnap = await fbCol('inventario').get();
+      state.inventario = {};
+      inventorySnap.forEach(doc => {
+        const item = doc.data();
+        if (item.codigo) state.inventario[item.codigo] = item;
+      });
+      state._inventoryBaseline = cloneInventory(state.inventario);
+      state.importLog = mainSnap.exists ? mainSnap.data().importLog || [] : [];
+      state._importLogBaseline = cloneJson(state.importLog);
+      state._mainVersion = mainSnap.exists ? mainSnap.data().updatedAt || null : null;
+    } else if (mainSnap.exists) {
       const main = mainSnap.data();
       state.inventario = main.inventario || {};
+      state._inventoryBaseline = cloneInventory(state.inventario);
       state.importLog = main.importLog || [];
+      state._importLogBaseline = cloneJson(state.importLog);
       state._mainVersion = main.updatedAt || null;
     } else {
       state.inventario = {};
+      state._inventoryBaseline = {};
       state.importLog = [];
+      state._importLogBaseline = [];
       state._mainVersion = null;
     }
 
@@ -319,7 +335,39 @@ let state = {
   muebleHistorialActivoId: null, weeklyChartInst: null,
   _firebaseLoadStatus: 'not-loaded', _inventoryLoadStatus: 'not-loaded',
   _kardexCoverage: 'unverified', _mueblesLoadStatus: 'not-loaded',
+  _inventoryBaseline: {}, _importLogBaseline: [], _inventoryStorageVersion: 1,
+  _productionInventoryStorageVersion: 1, _sandboxInventoryStorageVersion: 1,
+  _inventoryMigrationInProgress: false, _inventoryMigrationComplete: false,
 };
+
+const INVENTORY_STORAGE_VERSION = 2;
+const INVENTORY_WRITE_CHUNK_SIZE = 400;
+const INVENTORY_SAVE_LOCK_TTL_MS = 10 * 60 * 1000;
+
+function inventoryDocumentId(codigo) {
+  return `item_${encodeURIComponent(String(codigo))}`;
+}
+
+function cloneJson(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function cloneInventory(inventory) {
+  return cloneJson(inventory || {});
+}
+
+function stableValue(value) {
+  if (Array.isArray(value)) return value.map(stableValue);
+  if (!value || typeof value !== 'object') return value;
+  return Object.keys(value).sort().reduce((result, key) => {
+    result[key] = stableValue(value[key]);
+    return result;
+  }, {});
+}
+
+function sameInventoryItem(left, right) {
+  return JSON.stringify(stableValue(left || null)) === JSON.stringify(stableValue(right || null));
+}
 
 // ─── LOCAL STORAGE (fallback offline) ────────────────────────────────────────
 // ─── LOCAL STORAGE ────────────────────────────────────────────────────────────
@@ -425,17 +473,60 @@ async function loadFromFirebase() {
   }
 
   try {
-    // data/main — solo inventario e importLog (sin ventas → evita límite 1MB)
-    const mainSnap = await fbCol("data", isViewer ? false : isSandboxMode()).doc("main").get();
-    if (mainSnap.exists) {
+    const sandboxMode = isViewer ? false : isSandboxMode();
+    const dataCollection = fbCol("data", sandboxMode);
+    const metaSnap = await dataCollection.doc("meta").get();
+    state._inventoryStorageVersion = metaSnap.exists
+      ? Number(metaSnap.data().inventoryStorageVersion) || 1
+      : 1;
+    state._inventoryMigrationInProgress = metaSnap.exists &&
+      metaSnap.data().inventoryStorageMigrationInProgress === true;
+    if (isViewer) {
+      state._productionInventoryStorageVersion = state._inventoryStorageVersion;
+      state._sandboxInventoryStorageVersion = 1;
+      state._inventoryMigrationComplete =
+        state._productionInventoryStorageVersion >= INVENTORY_STORAGE_VERSION;
+    } else {
+      const otherMetaSnap = await fbCol('data', !sandboxMode).doc('meta').get();
+      const otherVersion = otherMetaSnap.exists
+        ? Number(otherMetaSnap.data().inventoryStorageVersion) || 1
+        : 1;
+      state._productionInventoryStorageVersion = sandboxMode ? otherVersion : state._inventoryStorageVersion;
+      state._sandboxInventoryStorageVersion = sandboxMode ? state._inventoryStorageVersion : otherVersion;
+      state._inventoryMigrationComplete =
+        state._productionInventoryStorageVersion >= INVENTORY_STORAGE_VERSION &&
+        state._sandboxInventoryStorageVersion >= INVENTORY_STORAGE_VERSION;
+    }
+    const inventoryMigrated = state._inventoryStorageVersion >= INVENTORY_STORAGE_VERSION;
+    const mainSnap = isViewer && inventoryMigrated
+      ? null
+      : await dataCollection.doc("main").get();
+    state._mainVersion = mainSnap && mainSnap.exists ? mainSnap.data().updatedAt || null : null;
+
+    if (inventoryMigrated) {
+      const inventorySnap = await fbCol('inventario', sandboxMode).get();
+      const inventory = {};
+      inventorySnap.forEach(doc => {
+        const item = doc.data();
+        if (!item.codigo || doc.id !== inventoryDocumentId(item.codigo) || inventory[item.codigo]) {
+          throw new Error(`Documento de inventario inválido o duplicado: ${doc.id}`);
+        }
+        inventory[item.codigo] = item;
+      });
+      state.inventario = inventory;
+      state._inventoryLoadStatus = inventorySnap.metadata.fromCache ? 'unverified' : 'synced';
+      state.importLog = isViewer || !mainSnap?.exists ? [] : (mainSnap.data().importLog || []);
+    } else if (mainSnap?.exists) {
       const p = mainSnap.data();
-      state.inventario = p.inventario  || {};
-      state.importLog  = isViewer ? [] : (p.importLog || []);
-      state._mainVersion = p.updatedAt || null; // para optimistic locking en save()
+      state.inventario = p.inventario || {};
+      state.importLog = isViewer ? [] : (p.importLog || []);
       state._inventoryLoadStatus = mainSnap.metadata.fromCache ? 'unverified' : 'synced';
     } else {
       state._inventoryLoadStatus = hasLocalInventory ? 'unverified' : 'synced';
+      state.importLog = [];
     }
+    state._inventoryBaseline = cloneInventory(state.inventario);
+    state._importLogBaseline = cloneJson(state.importLog);
 
     if (isViewer) {
       state._firebaseLoadStatus = 'synced';
@@ -464,7 +555,10 @@ async function loadFromFirebase() {
     // Snapshots (solo metadata, sin el inventario completo)
     const snapsDocs = await fbCol("snapshots").get();
     state.snapshots = [];
-    snapsDocs.forEach(d => state.snapshots.push({ id: d.id, ...d.data() }));
+    snapsDocs.forEach(d => {
+      const snapshot = d.data();
+      if (snapshot.complete !== false) state.snapshots.push({ id: d.id, ...snapshot });
+    });
     state.snapshots.sort((a,b) => b.ts - a.ts);
 
     // Compras
@@ -509,19 +603,112 @@ async function loadFromFirebase() {
   }
 }
 
-// ─── FIREBASE SAVE (inventario + importLog solamente) ─────────────────────────
-// save() es el punto de entrada legacy — delega en InventoryService.
-// Cualquier llamada a save() usa la misma capa de persistencia que InventoryService.
-// FUTURE: cuando InventoryService migre a inventario/{codigo}, save() migra automáticamente.
-// ── OPTIMISTIC LOCKING sobre data/main ────────────────────────────────────────
-// data/main es el documento más escrito del sistema (todo el inventario vive ahí).
-// Sin control de concurrencia, dos usuarios editando artículos distintos al mismo
-// tiempo podían pisarse: el último save() ganaba y borraba silenciosamente los
-// cambios del otro. Ahora cada escritura verifica, dentro de una transacción,
-// que nadie escribió data/main desde la última vez que ESTE cliente lo leyó.
-// state._mainVersion guarda el `updatedAt` con el que se cargó la última vez.
+// ─── FIREBASE SAVE ───────────────────────────────────────────────────────────
+// save() conserva el esquema heredado hasta completar la migración explícita.
+// En el esquema nuevo persiste solo artículos modificados, con control de
+// concurrencia sobre data/main, que ahora contiene metadatos de importación.
 
-async function save() {
+async function releaseInventorySaveLock(ref, lockId, importLog) {
+  const updatedAt = new Date().toISOString();
+  await fbDb.runTransaction(async tx => {
+    const snap = await tx.get(ref);
+    const data = snap.exists ? snap.data() : {};
+    if (data.inventorySaveLock?.id !== lockId) {
+      const error = new Error('Se perdió el bloqueo de guardado del inventario.');
+      error.code = 'inventory-save-lock-lost';
+      throw error;
+    }
+    delete data.inventorySaveLock;
+    data.importLog = importLog;
+    data.updatedAt = updatedAt;
+    tx.set(ref, data);
+  });
+  return updatedAt;
+}
+
+async function rollbackInventorySave(ref, lockId, originalImportLog, committedChunks) {
+  for (const committed of committedChunks.slice().reverse()) {
+    const rollbackAt = new Date().toISOString();
+    const restoredItems = [];
+    await fbDb.runTransaction(async tx => {
+      const [mainSnap, ...itemSnaps] = await Promise.all([
+        tx.get(ref),
+        ...committed.items.map(item =>
+          tx.get(fbCol('inventario').doc(inventoryDocumentId(item.codigo)))
+        ),
+      ]);
+      const main = mainSnap.exists ? mainSnap.data() : {};
+      if (main.inventorySaveLock?.id !== lockId) {
+        const error = new Error('No se pudo revertir: otro guardado tomó el bloqueo.');
+        error.code = 'inventory-save-lock-lost';
+        throw error;
+      }
+
+      committed.items.forEach((item, index) => {
+        const snap = itemSnaps[index];
+        const current = snap.exists ? snap.data() : null;
+        if (!sameInventoryItem(current, item.after) &&
+            !sameInventoryItem(current, item.before)) {
+          throw new Error(`No se pudo revertir el artículo ${item.codigo}: cambió durante la operación.`);
+        }
+      });
+
+      committed.items.forEach((item, index) => {
+        const snap = itemSnaps[index];
+        const current = snap.exists ? snap.data() : null;
+        if (sameInventoryItem(current, item.before)) {
+          restoredItems.push({ codigo: item.codigo, item: item.before });
+          return;
+        }
+        const restored = item.before
+          ? { ...item.before, updatedAt: rollbackAt }
+          : {
+              ...item.after,
+              eliminado: true,
+              eliminadoEn: rollbackAt,
+              eliminadoPor: window._currentUser?.name || '—',
+              updatedAt: rollbackAt,
+            };
+        tx.set(
+          fbCol('inventario').doc(inventoryDocumentId(item.codigo)),
+          restored
+        );
+        restoredItems.push({ codigo: item.codigo, item: restored });
+      });
+      main.importLog = originalImportLog;
+      main.updatedAt = rollbackAt;
+      main.inventorySaveLock = {
+        id: lockId,
+        expiresAt: Date.now() + INVENTORY_SAVE_LOCK_TTL_MS,
+      };
+      tx.set(ref, main);
+    });
+    state._mainVersion = rollbackAt;
+    restoredItems.forEach(({ codigo, item }) => {
+      if (item) state._inventoryBaseline[codigo] = item;
+      else delete state._inventoryBaseline[codigo];
+    });
+  }
+
+  const releasedAt = await releaseInventorySaveLock(ref, lockId, originalImportLog);
+  state._mainVersion = releasedAt;
+  state._importLogBaseline = cloneJson(originalImportLog);
+}
+
+let inventorySaveQueue = Promise.resolve();
+
+function save() {
+  const pending = inventorySaveQueue.then(() => saveInternal());
+  inventorySaveQueue = pending.then(() => undefined, () => undefined);
+  return pending;
+}
+
+async function saveInternal() {
+  if (state._inventoryMigrationInProgress &&
+      state._inventoryStorageVersion < INVENTORY_STORAGE_VERSION) {
+    showSyncStatus('⚠ Migración del inventario en curso; guardado pausado', 'error');
+    return false;
+  }
   try {
     completarArticuloIds(state.inventario);
   } catch(e) {
@@ -531,34 +718,265 @@ async function save() {
   }
   saveLocal();
   showSyncStatus('Guardando…', 'loading');
+  let saveLockId = null;
+  let saveLockAcquired = false;
+  let originalImportLog = [];
+  const committedInventoryChunks = [];
   try {
     const ref = fbCol('data').doc('main');
-    const nuevoUpdatedAt = new Date().toISOString();
+    const metaSnap = await fbCol('data').doc('meta').get();
+    const storageVersion = metaSnap.exists
+      ? Number(metaSnap.data().inventoryStorageVersion) || 1
+      : 1;
 
-    await fbDb.runTransaction(async (tx) => {
-      const snap = await tx.get(ref);
-      const remoto = snap.exists ? snap.data() : null;
-      const versionRemota = remoto?.updatedAt || null;
-
-      if (state._mainVersion && versionRemota && versionRemota !== state._mainVersion) {
-        // Alguien más guardó después de que nosotros leímos por última vez.
-        const err = new Error('CONFLICTO_CONCURRENCIA');
-        err.code = 'optimistic-lock-conflict';
-        err.versionRemota = versionRemota;
-        throw err;
-      }
-
-      tx.set(ref, {
-        inventario: state.inventario,
-        importLog:  state.importLog,
-        updatedAt:  nuevoUpdatedAt
+    if (storageVersion < INVENTORY_STORAGE_VERSION) {
+      const nuevoUpdatedAt = new Date().toISOString();
+      await fbDb.runTransaction(async tx => {
+        const snap = await tx.get(ref);
+        const remoto = snap.exists ? snap.data() : null;
+        const versionRemota = remoto?.updatedAt || null;
+        if (state._mainVersion && versionRemota && versionRemota !== state._mainVersion) {
+          const err = new Error('CONFLICTO_CONCURRENCIA');
+          err.code = 'optimistic-lock-conflict';
+          err.versionRemota = versionRemota;
+          throw err;
+        }
+        tx.set(ref, {
+          inventario: state.inventario,
+          importLog: state.importLog,
+          updatedAt: nuevoUpdatedAt,
+        });
       });
-    });
+      state._mainVersion = nuevoUpdatedAt;
+      state._inventoryBaseline = cloneInventory(state.inventario);
+      state._importLogBaseline = cloneJson(state.importLog || []);
+    } else {
+      const baseline = state._inventoryBaseline || {};
+      const current = state.inventario || {};
+      const changed = Object.keys(current)
+        .filter(codigo => !sameInventoryItem(current[codigo], baseline[codigo]))
+        .map(codigo => ({ codigo, item: current[codigo] }));
+      const removed = Object.keys(baseline)
+        .filter(codigo => !Object.prototype.hasOwnProperty.call(current, codigo) && !baseline[codigo]?.eliminado)
+        .map(codigo => ({
+          codigo,
+          item: {
+            ...baseline[codigo],
+            eliminado: true,
+            eliminadoEn: new Date().toISOString(),
+            eliminadoPor: window._currentUser?.name || '—',
+          },
+        }));
+      const operations = changed.concat(removed);
+      const importLogChanged = !sameInventoryItem(
+        state.importLog || [],
+        state._importLogBaseline || []
+      );
 
-    state._mainVersion = nuevoUpdatedAt; // actualizar nuestra referencia local
+      if (operations.length > INVENTORY_WRITE_CHUNK_SIZE) {
+        saveLockId = generarUUID();
+        const lockAt = new Date().toISOString();
+        await fbDb.runTransaction(async tx => {
+          const snap = await tx.get(ref);
+          const remoto = snap.exists ? snap.data() : {};
+          const lock = remoto.inventorySaveLock;
+          if (lock?.id && lock.expiresAt > Date.now()) {
+            const err = new Error('Hay otro guardado masivo del inventario en curso.');
+            err.code = 'inventory-save-busy';
+            throw err;
+          }
+          const versionRemota = remoto.updatedAt || null;
+          if (state._mainVersion && versionRemota && versionRemota !== state._mainVersion) {
+            const err = new Error('CONFLICTO_CONCURRENCIA');
+            err.code = 'optimistic-lock-conflict';
+            err.versionRemota = versionRemota;
+            throw err;
+          }
+          originalImportLog = cloneJson(remoto.importLog || []);
+          tx.set(ref, {
+            ...remoto,
+            updatedAt: lockAt,
+            inventorySaveLock: {
+              id: saveLockId,
+              expiresAt: Date.now() + INVENTORY_SAVE_LOCK_TTL_MS,
+            },
+          });
+        });
+        saveLockAcquired = true;
+        state._mainVersion = lockAt;
+
+        for (let offset = 0; offset < operations.length; offset += INVENTORY_WRITE_CHUNK_SIZE) {
+          const chunk = operations.slice(offset, offset + INVENTORY_WRITE_CHUNK_SIZE);
+          const nuevoUpdatedAt = new Date().toISOString();
+          const finalChunk = offset + chunk.length === operations.length;
+          const committedItems = chunk.map(op => ({
+            codigo: op.codigo,
+            before: baseline[op.codigo] || null,
+            after: { ...op.item, updatedAt: nuevoUpdatedAt },
+          }));
+          committedInventoryChunks.push({ items: committedItems });
+          await fbDb.runTransaction(async tx => {
+            const [mainSnap, ...itemSnaps] = await Promise.all([
+              tx.get(ref),
+              ...chunk.map(op =>
+                tx.get(fbCol('inventario').doc(inventoryDocumentId(op.codigo)))
+              ),
+            ]);
+            const remoto = mainSnap.exists ? mainSnap.data() : {};
+            if (remoto.inventorySaveLock?.id !== saveLockId) {
+              const err = new Error('Se perdió el bloqueo del guardado masivo.');
+              err.code = 'inventory-save-lock-lost';
+              throw err;
+            }
+            if (remoto.inventorySaveLock.expiresAt <= Date.now()) {
+              const err = new Error('Venció el bloqueo del guardado masivo.');
+              err.code = 'inventory-save-lock-expired';
+              throw err;
+            }
+            if (remoto.updatedAt !== state._mainVersion) {
+              const err = new Error('CONFLICTO_CONCURRENCIA');
+              err.code = 'optimistic-lock-conflict';
+              err.versionRemota = remoto.updatedAt || null;
+              throw err;
+            }
+
+            chunk.forEach((op, index) => {
+              const itemSnap = itemSnaps[index];
+              const baselineItem = baseline[op.codigo];
+              const remotoItem = itemSnap.exists ? itemSnap.data() : null;
+              if (!sameInventoryItem(remotoItem, baselineItem)) {
+                const err = new Error(`El artículo ${op.codigo} fue modificado por otro usuario.`);
+                err.code = 'optimistic-lock-conflict';
+                throw err;
+              }
+            });
+
+            committedItems.forEach(item => {
+              tx.set(
+                fbCol('inventario').doc(inventoryDocumentId(item.codigo)),
+                item.after
+              );
+            });
+            remoto.updatedAt = nuevoUpdatedAt;
+            if (finalChunk) remoto.importLog = state.importLog;
+            remoto.inventorySaveLock = {
+              id: saveLockId,
+              expiresAt: Date.now() + INVENTORY_SAVE_LOCK_TTL_MS,
+            };
+            tx.set(ref, remoto);
+          });
+
+          state._mainVersion = nuevoUpdatedAt;
+          chunk.forEach(op => {
+            const persisted = { ...op.item, updatedAt: nuevoUpdatedAt };
+            state._inventoryBaseline[op.codigo] = persisted;
+            if (Object.prototype.hasOwnProperty.call(current, op.codigo)) {
+              current[op.codigo] = persisted;
+            }
+          });
+        }
+
+        state._mainVersion = await releaseInventorySaveLock(ref, saveLockId, state.importLog);
+        saveLockAcquired = false;
+        state._importLogBaseline = cloneJson(state.importLog || []);
+      } else if (operations.length || importLogChanged) {
+        const nuevoUpdatedAt = new Date().toISOString();
+        await fbDb.runTransaction(async tx => {
+          const snap = await tx.get(ref);
+          const remoto = snap.exists ? snap.data() : {};
+          const lock = remoto.inventorySaveLock;
+          if (lock?.id && lock.expiresAt > Date.now()) {
+            const err = new Error('Hay otro guardado masivo del inventario en curso.');
+            err.code = 'inventory-save-busy';
+            throw err;
+          }
+          const versionRemota = remoto?.updatedAt || null;
+          if (state._mainVersion && versionRemota && versionRemota !== state._mainVersion) {
+            const err = new Error('CONFLICTO_CONCURRENCIA');
+            err.code = 'optimistic-lock-conflict';
+            err.versionRemota = versionRemota;
+            throw err;
+          }
+          delete remoto.inventorySaveLock;
+          remoto.updatedAt = nuevoUpdatedAt;
+          remoto.importLog = state.importLog;
+          if (operations.length) {
+            const itemSnaps = await Promise.all(operations.map(op =>
+              tx.get(fbCol('inventario').doc(inventoryDocumentId(op.codigo)))
+            ));
+            operations.forEach((op, index) => {
+              const itemSnap = itemSnaps[index];
+              const remotoItem = itemSnap.exists ? itemSnap.data() : null;
+              if (!sameInventoryItem(remotoItem, baseline[op.codigo])) {
+                const err = new Error(`El artículo ${op.codigo} fue modificado por otro usuario.`);
+                err.code = 'optimistic-lock-conflict';
+                throw err;
+              }
+            });
+            operations.forEach(op => {
+              tx.set(
+                fbCol('inventario').doc(inventoryDocumentId(op.codigo)),
+                { ...op.item, updatedAt: nuevoUpdatedAt }
+              );
+            });
+          }
+          tx.set(ref, remoto);
+        });
+        state._mainVersion = nuevoUpdatedAt;
+        operations.forEach(op => {
+          const persisted = { ...op.item, updatedAt: nuevoUpdatedAt };
+          state._inventoryBaseline[op.codigo] = persisted;
+          if (Object.prototype.hasOwnProperty.call(current, op.codigo)) {
+            current[op.codigo] = persisted;
+          }
+        });
+        state._importLogBaseline = cloneJson(state.importLog || []);
+      }
+    }
+
     showSyncStatus('Guardado ✓', 'ok');
     return true;
   } catch(e) {
+    if (saveLockAcquired) {
+      let rollbackSucceeded = false;
+      try {
+        await rollbackInventorySave(
+          fbCol('data').doc('main'),
+          saveLockId,
+          originalImportLog,
+          committedInventoryChunks
+        );
+        rollbackSucceeded = true;
+      } catch(rollbackError) {
+        e.rollbackError = rollbackError;
+        e.code = 'inventory-partial-save';
+        console.error('[save] Falló el rollback del guardado masivo:', rollbackError);
+      }
+      saveLockAcquired = false;
+      if (rollbackSucceeded) {
+        state.inventario = cloneInventory(state._inventoryBaseline);
+        state.importLog = cloneJson(originalImportLog);
+        saveLocal();
+      }
+    }
+    if (e.code === 'inventory-save-busy') {
+      showSyncStatus('⚠ Hay otro guardado masivo en curso; reintentá en unos minutos', 'error');
+      console.warn('[save]', e.code, e.message);
+      return false;
+    }
+    if (e.code === 'inventory-save-lock-expired') {
+      showSyncStatus('⚠ Venció el bloqueo; los cambios se revirtieron. Reintentá', 'error');
+      console.warn('[save]', e.code, e.message);
+      return false;
+    }
+    if (e.code === 'inventory-partial-save') {
+      showSyncStatus('⚠ Guardado parcial: requiere revisión y recarga', 'error');
+      alert(
+        'No se pudo completar ni revertir el guardado masivo del inventario.\n\n' +
+        'Recargá la página para consultar el estado actual y no repitas la operación hasta verificarlo.'
+      );
+      return false;
+    }
     if (e.code === 'optimistic-lock-conflict') {
       showSyncStatus('⚠ Conflicto: otro usuario guardó cambios', 'error');
       const recargar = confirm(
@@ -577,6 +995,267 @@ async function save() {
     console.error('[save]', e.code, e.message);
     return false;
   }
+}
+
+function inventoryWithoutStorageMetadata(item) {
+  const copy = { ...(item || {}) };
+  delete copy.updatedAt;
+  return copy;
+}
+
+async function writeSplitInventorySnapshot(id, desc, inventory, sandboxMode) {
+  const snapshots = fbCol('snapshots', sandboxMode);
+  const snapshotRef = snapshots.doc(id);
+  const entries = Object.entries(inventory || {});
+  const ts = Date.now();
+  const fecha = new Date(ts).toLocaleString('es-AR');
+
+  await snapshotRef.set({
+    id, ts, desc, fecha,
+    storageVersion: INVENTORY_STORAGE_VERSION,
+    itemCount: entries.length,
+    complete: false,
+  });
+
+  for (let offset = 0; offset < entries.length; offset += INVENTORY_WRITE_CHUNK_SIZE) {
+    const batch = fbDb.batch();
+    entries.slice(offset, offset + INVENTORY_WRITE_CHUNK_SIZE).forEach(([codigo, item]) => {
+      batch.set(
+        snapshotRef.collection('articulos').doc(inventoryDocumentId(codigo)),
+        item
+      );
+    });
+    await batch.commit();
+  }
+
+  await snapshotRef.update({ complete: true });
+  return { id, ts, desc, fecha, storageVersion: INVENTORY_STORAGE_VERSION, itemCount: entries.length, complete: true };
+}
+
+async function migrateInventoryStorageEnvironment(sandboxMode) {
+  const data = fbCol('data', sandboxMode);
+  const inventoryCollection = fbCol('inventario', sandboxMode);
+  const mainRef = data.doc('main');
+  const metaRef = data.doc('meta');
+  const [mainSnap, metaSnap, existingSnap] = await Promise.all([
+    mainRef.get(),
+    metaRef.get(),
+    inventoryCollection.get(),
+  ]);
+  const meta = metaSnap.exists ? metaSnap.data() : {};
+  if (Number(meta.inventoryStorageVersion) >= INVENTORY_STORAGE_VERSION) {
+    if (sandboxMode) state._sandboxInventoryStorageVersion = INVENTORY_STORAGE_VERSION;
+    else state._productionInventoryStorageVersion = INVENTORY_STORAGE_VERSION;
+    state._inventoryMigrationComplete =
+      state._productionInventoryStorageVersion >= INVENTORY_STORAGE_VERSION &&
+      state._sandboxInventoryStorageVersion >= INVENTORY_STORAGE_VERSION;
+    return { migrated: false, count: Number(meta.inventoryStorageCount) || existingSnap.size };
+  }
+
+  const main = mainSnap.exists ? mainSnap.data() : {};
+  const legacyInventory = main.inventario || {};
+  if (isSandboxMode() === sandboxMode &&
+      state._inventoryStorageVersion < INVENTORY_STORAGE_VERSION &&
+      !sameInventoryItem(state.inventario, legacyInventory)) {
+    throw new Error('La copia local difiere de Firestore. Recargá la app y revisá los cambios pendientes antes de migrar.');
+  }
+  const inventory = cloneInventory(legacyInventory);
+  const existingByCode = {};
+
+  existingSnap.forEach(doc => {
+    const item = doc.data();
+    const codigo = String(item.codigo || '');
+    if (!codigo || doc.id !== inventoryDocumentId(codigo) || existingByCode[codigo]) {
+      throw new Error(`Hay un documento de inventario preexistente con formato inesperado: ${doc.id}`);
+    }
+    existingByCode[codigo] = item;
+    if (inventory[codigo] && !sameInventoryItem(
+      inventoryWithoutStorageMetadata(inventory[codigo]),
+      inventoryWithoutStorageMetadata(item)
+    )) {
+      throw new Error(`El artículo ${codigo} difiere entre data/main y la colección inventario. No se modificaron esos datos.`);
+    }
+    if (!inventory[codigo]) inventory[codigo] = item;
+  });
+
+  Object.entries(inventory).forEach(([codigo, item]) => {
+    if (!item || typeof item !== 'object' || item.codigo !== codigo) {
+      throw new Error(`El artículo ${codigo} no tiene un código consistente. La migración se detuvo sin borrar datos.`);
+    }
+  });
+
+  let migrationAlreadyComplete = false;
+  await fbDb.runTransaction(async tx => {
+    const [currentMainSnap, currentMetaSnap] = await Promise.all([
+      tx.get(mainRef),
+      tx.get(metaRef),
+    ]);
+    const currentMeta = currentMetaSnap.exists ? currentMetaSnap.data() : {};
+    if (Number(currentMeta.inventoryStorageVersion) >= INVENTORY_STORAGE_VERSION) {
+      migrationAlreadyComplete = true;
+      return;
+    }
+
+    const currentMain = currentMainSnap.exists ? currentMainSnap.data() : {};
+    const sourceVersion = main.updatedAt || null;
+    if ((currentMain.updatedAt || null) !== sourceVersion ||
+        !sameInventoryItem(currentMain.inventario || {}, legacyInventory)) {
+      throw new Error('El inventario cambió antes de iniciar la migración. Recargá y volvé a intentar.');
+    }
+    if (currentMeta.inventoryStorageMigrationInProgress === true &&
+        (currentMeta.inventoryStorageMigrationSourceUpdatedAt || null) !== sourceVersion) {
+      throw new Error('Hay una migración previa pendiente con otro estado de origen. Se requiere revisión antes de continuar.');
+    }
+
+    tx.set(metaRef, {
+      inventoryStorageMigrationInProgress: true,
+      inventoryStorageMigrationSourceUpdatedAt: sourceVersion,
+      inventoryStorageMigrationStartedAt: currentMeta.inventoryStorageMigrationStartedAt || new Date().toISOString(),
+    }, { merge: true });
+  });
+  if (migrationAlreadyComplete) {
+    return { migrated: false, count: Number(meta.inventoryStorageCount) || existingSnap.size };
+  }
+  if (isSandboxMode() === sandboxMode) state._inventoryMigrationInProgress = true;
+
+  const snapshotId = `snap_migracion_${sandboxMode ? 'sandbox_' : ''}${Date.now()}`;
+  if (Object.keys(inventory).length) {
+    await writeSplitInventorySnapshot(
+      snapshotId,
+      'Copia de seguridad antes de migrar el inventario',
+      inventory,
+      sandboxMode
+    );
+  }
+
+  const missing = Object.entries(inventory).filter(([codigo]) => !existingByCode[codigo]);
+  for (let offset = 0; offset < missing.length; offset += INVENTORY_WRITE_CHUNK_SIZE) {
+    const batch = fbDb.batch();
+    missing.slice(offset, offset + INVENTORY_WRITE_CHUNK_SIZE).forEach(([codigo, item]) => {
+      batch.set(inventoryCollection.doc(inventoryDocumentId(codigo)), item);
+    });
+    await batch.commit();
+  }
+
+  const verifiedSnap = await inventoryCollection.get();
+  const verified = {};
+  verifiedSnap.forEach(doc => {
+    const item = doc.data();
+    const codigo = String(item.codigo || '');
+    if (!codigo || doc.id !== inventoryDocumentId(codigo) || verified[codigo]) {
+      throw new Error(`La verificación encontró un documento inválido: ${doc.id}`);
+    }
+    verified[codigo] = item;
+  });
+  if (Object.keys(verified).length !== Object.keys(inventory).length ||
+      Object.entries(inventory).some(([codigo, item]) => !sameInventoryItem(
+        inventoryWithoutStorageMetadata(item),
+        inventoryWithoutStorageMetadata(verified[codigo])
+      ))) {
+    throw new Error('La verificación no coincide con los datos de origen. Se conservó data/main para poder reintentar.');
+  }
+
+  let finalUpdatedAt = null;
+  await fbDb.runTransaction(async tx => {
+    const [currentMainSnap, currentMetaSnap] = await Promise.all([
+      tx.get(mainRef),
+      tx.get(metaRef),
+    ]);
+    const currentMeta = currentMetaSnap.exists ? currentMetaSnap.data() : {};
+    if (Number(currentMeta.inventoryStorageVersion) >= INVENTORY_STORAGE_VERSION) {
+      finalUpdatedAt = currentMainSnap.exists ? currentMainSnap.data().updatedAt || null : null;
+      return;
+    }
+
+    const currentMain = currentMainSnap.exists ? currentMainSnap.data() : {};
+    if ((currentMeta.inventoryStorageMigrationInProgress !== true) ||
+        (currentMeta.inventoryStorageMigrationSourceUpdatedAt || null) !== (main.updatedAt || null) ||
+        (currentMain.updatedAt || null) !== (main.updatedAt || null) ||
+        !sameInventoryItem(currentMain.inventario || {}, legacyInventory)) {
+      throw new Error('El inventario cambió durante la migración. No se eliminó data/main; recargá y volvé a intentar.');
+    }
+
+    const updatedAt = new Date().toISOString();
+    finalUpdatedAt = updatedAt;
+    tx.set(mainRef, {
+      importLog: currentMain.importLog || [],
+      updatedAt,
+    });
+    tx.set(metaRef, {
+      inventoryStorageVersion: INVENTORY_STORAGE_VERSION,
+      inventoryStorageMigratedAt: updatedAt,
+      inventoryStorageCount: Object.keys(verified).length,
+      inventoryStorageMigrationInProgress: false,
+    }, { merge: true });
+  });
+
+  if (isSandboxMode() === sandboxMode) {
+    state._inventoryStorageVersion = INVENTORY_STORAGE_VERSION;
+    state._inventoryMigrationInProgress = false;
+    state._inventoryBaseline = cloneInventory(verified);
+    state.inventario = cloneInventory(verified);
+    state._mainVersion = finalUpdatedAt;
+  }
+  if (sandboxMode) state._sandboxInventoryStorageVersion = INVENTORY_STORAGE_VERSION;
+  else state._productionInventoryStorageVersion = INVENTORY_STORAGE_VERSION;
+  state._inventoryMigrationComplete =
+    state._productionInventoryStorageVersion >= INVENTORY_STORAGE_VERSION &&
+    state._sandboxInventoryStorageVersion >= INVENTORY_STORAGE_VERSION;
+
+  return { migrated: true, count: Object.keys(verified).length, snapshotId };
+}
+
+async function migrateInventoryStorage() {
+  if (window._userRole !== 'admin') {
+    alert('Solo un administrador puede migrar el almacenamiento del inventario.');
+    return;
+  }
+  if (!confirm(
+    'Se copiará el inventario de Producción y Sandbox a documentos separados, se verificará cada copia y luego se retirará el mapa antiguo de data/main.\n\n' +
+    'Antes de comenzar, cerrá la app en los demás dispositivos. Si la verificación falla, los datos antiguos se conservarán y la operación se detendrá.\n\n' +
+    '¿Iniciar la migración ahora?'
+  )) return;
+
+  showSyncStatus('Preparando migración del inventario…', 'loading');
+  let production;
+  let sandbox;
+  let activeMigrationEnvironment = 'Producción';
+  try {
+    production = await migrateInventoryStorageEnvironment(false);
+    activeMigrationEnvironment = 'Sandbox';
+    sandbox = await migrateInventoryStorageEnvironment(true);
+  } catch(e) {
+    const productionStatus = state._productionInventoryStorageVersion >= INVENTORY_STORAGE_VERSION
+      ? 'completada'
+      : activeMigrationEnvironment === 'Producción'
+        ? 'interrumpida; verificar estado antes de reintentar'
+        : 'pendiente';
+    const sandboxStatus = state._sandboxInventoryStorageVersion >= INVENTORY_STORAGE_VERSION
+      ? 'completada'
+      : activeMigrationEnvironment === 'Sandbox'
+        ? 'interrumpida; verificar estado antes de reintentar'
+        : 'pendiente';
+    showSyncStatus('⚠ Migración detenida; revisá el estado de cada entorno', 'error');
+    console.error('[inventory migration]', e);
+    alert(
+      `La migración se detuvo.\n\n` +
+      `Producción: ${productionStatus}\nSandbox: ${sandboxStatus}\n\n` +
+      `La operación puede reanudarse desde Diagnóstico del inventario. Revisá esos estados antes de continuar.\n\n` +
+      `Error: ${e.message}`
+    );
+    return;
+  }
+
+  await loadFromFirebase();
+  renderDashboard();
+  renderBDTable();
+  InventoryService.runDiagnostic();
+  showSyncStatus('Migración del inventario completada ✓', 'ok');
+  alert(
+    `Migración completada.\n\n` +
+    `Producción: ${production.count} artículos${production.snapshotId ? ` · copia ${production.snapshotId}` : ''}\n` +
+    `Sandbox: ${sandbox.count} artículos${sandbox.snapshotId ? ` · copia ${sandbox.snapshotId}` : ''}`
+  );
 }
 
 // ─── SAVE LOTE DE VENTAS ─────────────────────────────────────────────────────
@@ -1140,11 +1819,22 @@ function renderBDTable() {
   `;
 }
 
-function updateUmbral(cod,val){if(state.inventario[cod]){state.inventario[cod].umbral=parseInt(val)||0;save();}}
+async function updateUmbral(cod,val) {
+  const item = state.inventario[cod];
+  if (!item) return;
+  const anterior = item.umbral;
+  item.umbral = parseInt(val) || 0;
+  if (await save() === false) {
+    item.umbral = anterior;
+    saveLocal();
+    renderBDTable();
+  }
+}
 async function updateCodigoProveedor(cod, valor) {
   const item = state.inventario[cod];
   if (!item) return;
-  const anterior = item.codigoProveedor || codigoProveedorPredeterminado(item.codigo);
+  const codigoProveedorAnterior = item.codigoProveedor;
+  const anterior = codigoProveedorAnterior || codigoProveedorPredeterminado(item.codigo);
   const nuevo = String(valor || '').trim() || codigoProveedorPredeterminado(item.codigo);
   if (nuevo.length > 120) {
     alert('El código de proveedor no puede superar 120 caracteres.');
@@ -1153,10 +1843,16 @@ async function updateCodigoProveedor(cod, valor) {
   }
   if (anterior === nuevo) return;
   item.codigoProveedor = nuevo;
-  await save();
+  if (await save() === false) {
+    if (codigoProveedorAnterior) item.codigoProveedor = codigoProveedorAnterior;
+    else delete item.codigoProveedor;
+    saveLocal();
+    renderBDTable();
+    return;
+  }
   await registrarCambioArticulo(cod, 'codigoProveedor', anterior, nuevo);
 }
-function deleteArticle(cod){
+async function deleteArticle(cod){
   // SOFT DELETE: el artículo nunca se borra físicamente — se marca como
   // eliminado y desaparece de listados/búsquedas (inventarioActivo()), pero
   // el dato persiste para que ventas/compras/ajustes/kardex históricos
@@ -1170,13 +1866,19 @@ function deleteArticle(cod){
   if (!confirm(`¿Eliminar el artículo "${item.nombre}" (${cod})?${advertencia}\n\nPodrás restaurarlo más adelante desde Diagnóstico del Sistema.`)) return;
 
   const user = window._currentUser || { name: '—' };
-  state.inventario[cod] = {
+  const articuloEliminado = {
     ...item,
     eliminado: true,
     eliminadoEn: new Date().toISOString(),
     eliminadoPor: user.name,
   };
-  save();
+  state.inventario[cod] = articuloEliminado;
+  if (await save() === false) {
+    if (state.inventario[cod] === articuloEliminado) state.inventario[cod] = item;
+    saveLocal();
+    renderBDTable(); renderDashboard();
+    return;
+  }
   registrarMovimiento({
     tipo: 'AJUSTE_EGRESO', accion: 'eliminacion',
     articulo: { codigo: cod, nombre: item.nombre },
@@ -1188,13 +1890,18 @@ function deleteArticle(cod){
 }
 
 /** Restaura un artículo previamente eliminado (soft delete). */
-function restaurarArticulo(cod){
+async function restaurarArticulo(cod){
   const item = state.inventario[cod];
   if (!item || !item.eliminado) return;
   if (!confirm(`¿Restaurar el artículo "${item.nombre}" (${cod})?`)) return;
   const { eliminado, eliminadoEn, eliminadoPor, ...resto } = item;
   state.inventario[cod] = resto;
-  save();
+  if (await save() === false) {
+    if (state.inventario[cod] === resto) state.inventario[cod] = item;
+    saveLocal();
+    renderBDTable(); renderDashboard();
+    return;
+  }
   registrarMovimiento({
     tipo: 'AJUSTE_INGRESO', accion: 'edicion',
     articulo: { codigo: cod, nombre: item.nombre },
@@ -1294,8 +2001,10 @@ function handleBDFile(evt){
   };
   reader.readAsArrayBuffer(file);
 }
-function confirmBDImport(){
+async function confirmBDImport(){
   const {rows,headers}=pendingBDData;
+  const inventarioAnterior = cloneInventory(state.inventario);
+  const baselineAnterior = state._inventoryBaseline;
   const g=id=>document.getElementById(id)?.value;
   const cCod=g('bdc_codigo'),cNom=g('bdc_nombre'),cStock=g('bdc_stock'),cUmbral=g('bdc_umbral'),cCodigoProveedor=g('bdc_codigo_proveedor');
   if(cCod==='(ignorar)'||cNom==='(ignorar)'){alert('Seleccioná al menos código y nombre.');return;}
@@ -1312,13 +2021,24 @@ function confirmBDImport(){
       state.inventario[cod]={codigo:cod,articuloId:nuevoArticuloId(),nombre:nom,codigoProveedor:codigoProveedor||codigoProveedorPredeterminado(cod),stockInicial:stock,vendido:0,umbral,sinMovimiento:false};
       added++;
     } else {
-      state.inventario[cod].nombre=nom;state.inventario[cod].stockInicial=stock;state.inventario[cod].umbral=umbral;
+      state.inventario[cod].nombre=nom;state.inventario[cod].stockInicial=stock;state.inventario[cod].umbral=umbral;state.inventario[cod].eliminado=false;
       if(codigoProveedor)state.inventario[cod].codigoProveedor=codigoProveedor;
       else if(!String(state.inventario[cod].codigoProveedor||'').trim())state.inventario[cod].codigoProveedor=codigoProveedorPredeterminado(cod);
       updated++;
     }
   });
-  save();
+  if (await save() === false) {
+    if (state._inventoryBaseline !== baselineAnterior) {
+      alert('No se pudo guardar la importación. Se cargaron los datos remotos actualizados; revisalos antes de reintentar.');
+      return;
+    }
+    state.inventario = inventarioAnterior;
+    const rollbackSaved = await save();
+    alert(rollbackSaved
+      ? 'No se pudo guardar la importación. Los cambios fueron revertidos.'
+      : 'No se pudo guardar la importación y falló la reversión automática. Recargá la página y revisá el inventario antes de reintentar.');
+    return;
+  }
   alert(`Base de datos actualizada: ${added} artículos nuevos, ${updated} actualizados.`);
   cancelBDImport();
   renderBDTable();
@@ -1602,7 +2322,7 @@ function updateActionStatus(idx){
   else el.textContent='Sin decisión tomada';
 }
 
-function proceedToMissing(){
+async function proceedToMissing(){
   // Validate all unknown have a resolution
   let allOk=true;
   for(let idx=0;idx<pendingUnknown.length;idx++){
@@ -1614,6 +2334,8 @@ function proceedToMissing(){
   if(!allOk)return;
 
   // Apply resolutions to BD before moving on
+  const inventarioAnterior = cloneInventory(state.inventario);
+  const baselineAnterior = state._inventoryBaseline;
   for(let idx=0;idx<pendingUnknown.length;idx++){
     const res=unknownResolutions[idx];
     const u=pendingUnknown[idx];
@@ -1630,7 +2352,14 @@ function proceedToMissing(){
     }
     // 'skip' = do nothing
   }
-  save();
+  if (await save() === false) {
+    if (state._inventoryBaseline === baselineAnterior) {
+      state.inventario = inventarioAnterior;
+    }
+    saveLocal();
+    alert('No se pudieron guardar los artículos resueltos. La importación no continuará.');
+    return;
+  }
 
   if(pendingMissing.length>0){
     renderMissingReview();
@@ -1782,12 +2511,21 @@ async function procesarImportacionConfirmada(){
 
   // Guardar primero el inventario y revertir cualquier fallo antes de confirmar
   // el lote de ventas. Así no queda una venta escrita sin reflejo de stock.
+  const baselineAntesDeGuardar = state._inventoryBaseline;
   const inventarioGuardado = await save();
   if (inventarioGuardado === false) {
+    if (state._inventoryBaseline !== baselineAntesDeGuardar) {
+      showSyncStatus('⚠ Importación cancelada; se cargaron datos remotos actualizados', 'error');
+      alert('La importación fue cancelada por un conflicto. Se cargaron los datos remotos actualizados; verificá el inventario antes de reintentar.');
+      return;
+    }
     Object.assign(state, snapshotImportacion);
+    const rollbackSaved = await save();
     await loadFromFirebase();
     showSyncStatus('⚠ Importación cancelada: no se pudo guardar el inventario', 'error');
-    alert('La importación fue cancelada porque el inventario no se pudo guardar. No se creó el lote de ventas.');
+    alert(rollbackSaved
+      ? 'La importación fue cancelada porque no se pudo guardar el inventario. No se creó el lote de ventas.'
+      : 'La importación fue cancelada, pero falló la reversión de los cambios parciales. Recargá la página y revisá el inventario antes de continuar.');
     return;
   }
 
@@ -1845,7 +2583,7 @@ function showAddArticle(){
   document.getElementById('modal-backdrop').style.display='flex';
 }
 function closeModal(){document.getElementById('modal-backdrop').style.display='none';}
-function saveArticle(){
+async function saveArticle(){
   const cod=document.getElementById('new-codigo').value.trim();
   const nom=document.getElementById('new-nombre').value.trim();
   const stock=parseInt(document.getElementById('new-stock').value)||0;
@@ -1868,7 +2606,14 @@ function saveArticle(){
     codigo:cod, articuloId: nuevoArticuloId(), nombre:nom, codigoProveedor,
     stockInicial:stock, vendido:0, umbral, sinMovimiento:false, proveedor, altaRotacion
   };
-  save();closeModal();renderBDTable();renderDashboard();
+  const articuloCreado = state.inventario[cod];
+  if (await save() === false) {
+    if (state.inventario[cod] === articuloCreado) delete state.inventario[cod];
+    saveLocal();
+    alert('No se pudo guardar el artículo. No se creó en el inventario.');
+    return;
+  }
+  closeModal();renderBDTable();renderDashboard();
 }
 
 function showEditArticle(cod){
@@ -1916,9 +2661,15 @@ async function saveEditArticle(){
   if (old.stockInicial !== stock)     cambios.push(['stockInicial', old.stockInicial, stock]);
   if (!!old.altaRotacion !== altaRotacion) cambios.push(['altaRotacion', !!old.altaRotacion, altaRotacion]);
 
-  state.inventario[origCod] = { ...old, nombre: nom, stockInicial: stock, umbral, proveedor, codigoProveedor, altaRotacion };
+  const updatedItem = { ...old, nombre: nom, stockInicial: stock, umbral, proveedor, codigoProveedor, altaRotacion };
+  state.inventario[origCod] = updatedItem;
 
-  await save();
+  if (await save() === false) {
+    if (state.inventario[origCod] === updatedItem) state.inventario[origCod] = old;
+    saveLocal();
+    alert('No se pudo guardar el artículo. Los cambios fueron descartados.');
+    return;
+  }
   for (const [campo, antes, despues] of cambios) {
     await registrarCambioArticulo(origCod, campo, antes, despues);
   }
@@ -1987,10 +2738,15 @@ function exportStockAlertas(){
 }
 
 // ─── TOGGLE ALTA ROTACIÓN MANUAL ─────────────────────────────────────────────
-function toggleHot(cod){
+async function toggleHot(cod){
   if(!state.inventario[cod]) return;
-  state.inventario[cod].altaRotacion = !state.inventario[cod].altaRotacion;
-  save();
+  const item = state.inventario[cod];
+  const anterior = item.altaRotacion;
+  item.altaRotacion = !item.altaRotacion;
+  if (await save() === false) {
+    if (state.inventario[cod] === item) item.altaRotacion = anterior;
+    saveLocal();
+  }
   renderBDTable();
   renderDashboard();
 }
@@ -1998,12 +2754,7 @@ function toggleHot(cod){
 // ─── INVENTORY SERVICE ───────────────────────────────────────────────────────
 //
 // Capa de acceso al inventario desacoplada de la persistencia.
-// Actualmente escribe en data/main (documento único).
-//
-// DISEÑO PARA MIGRACIÓN FUTURA:
-// Cuando el inventario supere ~700KB o se necesite concurrencia real,
-// cambiar el backend de cada método para escribir en inventario/{codigo}
-// sin tocar ninguna otra parte de la aplicación.
+// save() mantiene compatibilidad antes del corte y guarda documentos por artículo después.
 //
 // Puntos de acceso al inventario:
 //   InventoryService.getAll()         → Object con todos los artículos
@@ -2086,22 +2837,9 @@ const InventoryService = (() => {
 
   // ── Persistencia interna ──────────────────────────────────────────────────
 
-  /** Escribe el inventario completo en data/main (backend actual). */
+  /** Persiste los artículos que cambiaron según el esquema activo. */
   async function _persist() {
-    showSyncStatus('Guardando…', 'loading');
-    try {
-      completarArticuloIds(state.inventario);
-      saveLocal();
-      await fbCol('data').doc('main').set({
-        inventario: state.inventario,
-        importLog:  state.importLog,
-        updatedAt:  new Date().toISOString()
-      });
-      showSyncStatus('Guardado ✓', 'ok');
-    } catch(e) {
-      showSyncStatus('⚠ Error Firebase — guardado local', 'error');
-      console.error('[InventoryService._persist]', e.code, e.message);
-    }
+    return save();
   }
 
   // ── Diagnóstico ───────────────────────────────────────────────────────────
@@ -2115,6 +2853,10 @@ const InventoryService = (() => {
     const byteSize = new TextEncoder().encode(json).length;
     const items = inventarioActivo();
     const avgPerItem = items.length ? Math.round(byteSize / items.length) : 0;
+    const largestArticleBytes = Object.values(state.inventario || {}).reduce((largest, item) => {
+      const size = new TextEncoder().encode(JSON.stringify(item)).length;
+      return Math.max(largest, size);
+    }, 0);
 
     // Proyección: cuántos artículos más caben antes de alcanzar 700KB (margen de seguridad)
     const SAFE_LIMIT = 700 * 1024; // 700 KB — margen antes del límite 1 MB de Firestore
@@ -2128,9 +2870,10 @@ const InventoryService = (() => {
       pctOfSafeLimit: ((byteSize / SAFE_LIMIT) * 100).toFixed(1), // % del límite seguro
       itemCount: items.length,
       avgPerItem,                                        // bytes por artículo
+      largestArticleBytes,
       projectedCapacity,                                 // artículos adicionales posibles
       safeToAdd: projectedCapacity !== null ? projectedCapacity : '?',
-      needsMigration: byteSize >= SAFE_LIMIT            // flag de alerta
+      needsMigration: state._inventoryStorageVersion < INVENTORY_STORAGE_VERSION && byteSize >= SAFE_LIMIT
     };
   }
 
@@ -2140,32 +2883,37 @@ const InventoryService = (() => {
     if (!el) return;
 
     const d = estimateSize();
-    const barColor = d.needsMigration ? 'var(--red)' : +d.pctOfSafeLimit > 70 ? 'var(--amber)' : 'var(--green)';
-    const statusIcon = d.needsMigration ? '🔴' : +d.pctOfSafeLimit > 70 ? '🟡' : '🟢';
-    const statusMsg = d.needsMigration
-      ? '⚠ Límite alcanzado — se recomienda migrar a inventario/{codigo}'
-      : +d.pctOfSafeLimit > 70
-        ? 'Atención — el documento está cerca del límite seguro'
-        : 'El documento está dentro del límite seguro';
+    const migrated = state._inventoryStorageVersion >= INVENTORY_STORAGE_VERSION;
+    const barColor = migrated ? 'var(--green)' : d.needsMigration ? 'var(--red)' : +d.pctOfSafeLimit > 70 ? 'var(--amber)' : 'var(--green)';
+    const statusIcon = migrated ? '🟢' : d.needsMigration ? '🔴' : +d.pctOfSafeLimit > 70 ? '🟡' : '🟢';
+    const statusMsg = state._inventoryMigrationInProgress
+      ? 'Migración iniciada; las escrituras están pausadas hasta completarla'
+      : migrated
+      ? 'Almacenamiento separado por artículo activo'
+      : d.needsMigration
+        ? '⚠ Límite alcanzado — hace falta migrar a inventario/item_{codigo}'
+        : +d.pctOfSafeLimit > 70
+          ? 'Atención — el documento está cerca del límite seguro'
+          : 'El documento está dentro del límite seguro';
 
     el.innerHTML = `
       <div style="margin-bottom:12px">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
           <span style="font-size:13px">${statusIcon} ${statusMsg}</span>
-          <span style="font-size:12px;font-family:var(--mono);color:var(--text-secondary)">${d.kb} KB / 700 KB</span>
+          <span style="font-size:12px;font-family:var(--mono);color:var(--text-secondary)">${migrated ? '1 documento por artículo' : `${d.kb} KB / 700 KB`}</span>
         </div>
         <div style="height:10px;background:var(--bg);border-radius:99px;overflow:hidden;border:1px solid var(--border)">
-          <div style="height:100%;width:${Math.min(100, +d.pctOfSafeLimit)}%;background:${barColor};border-radius:99px;transition:width 0.4s"></div>
+          <div style="height:100%;width:${migrated ? 0 : Math.min(100, +d.pctOfSafeLimit)}%;background:${barColor};border-radius:99px;transition:width 0.4s"></div>
         </div>
       </div>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-top:14px">
         ${[
           ['Artículos en BD',       d.itemCount + ' artículos'],
-          ['Tamaño del documento',  d.kb + ' KB'],
-          ['Uso del límite (1 MB)', d.pctOfLimit + '%'],
-          ['Uso límite seguro',     d.pctOfSafeLimit + '%'],
+          [migrated ? 'Tamaño total estimado' : 'Tamaño del documento',  d.kb + ' KB'],
+          [migrated ? 'Artículo más grande' : 'Uso del límite (1 MB)', migrated ? `${(d.largestArticleBytes / 1024).toFixed(1)} KB` : d.pctOfLimit + '%'],
+          [migrated ? 'Almacenamiento' : 'Uso límite seguro', migrated ? 'Separado por artículo' : d.pctOfSafeLimit + '%'],
           ['Promedio por artículo', d.avgPerItem + ' bytes'],
-          ['Capacidad remanente',   d.projectedCapacity !== null ? '~' + d.safeToAdd + ' arts. más' : 'N/D'],
+          ...(!migrated ? [['Capacidad remanente', d.projectedCapacity !== null ? '~' + d.safeToAdd + ' arts. más' : 'N/D']] : []),
         ].map(([label, val]) => `
           <div style="background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);padding:10px 12px">
             <div style="font-size:11px;color:var(--text-secondary);margin-bottom:2px">${label}</div>
@@ -2173,9 +2921,10 @@ const InventoryService = (() => {
           </div>`).join('')}
       </div>
       <div style="margin-top:14px;padding:10px 12px;background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);font-size:12px;color:var(--text-secondary)">
-        <strong>Backend actual:</strong> <code>data/main</code> (documento único) &nbsp;·&nbsp;
-        <strong>Siguiente paso:</strong> cuando el uso supere 70%, migrar a <code>inventario/{codigo}</code>
-        — el código está preparado vía <code>InventoryService</code>.
+        <strong>Backend actual:</strong> <code>${migrated ? 'inventario/item_{codigo}' : 'data/main'}</code>
+        ${!state._inventoryMigrationComplete && window._userRole === 'admin'
+          ? `<button onclick="migrateInventoryStorage()" style="display:block;margin-top:10px">${state._inventoryMigrationInProgress ? 'Continuar migración' : 'Migrar y verificar Producción + Sandbox'}</button>`
+          : ''}
       </div>`;
   }
 
@@ -2188,20 +2937,36 @@ async function autoSnapshot(desc){
   try{
     const ts=Date.now();
     const id='snap_'+ts;
-    await fbCol('snapshots').doc(id).set({
-      ts, desc,
-      fecha: new Date().toLocaleString('es-AR'),
-      inventario: JSON.parse(JSON.stringify(state.inventario))
-    });
+    const snapshot = state._inventoryStorageVersion >= INVENTORY_STORAGE_VERSION
+      ? await writeSplitInventorySnapshot(id, desc, state.inventario, isSandboxMode())
+      : {
+          id, ts, desc,
+          fecha: new Date(ts).toLocaleString('es-AR'),
+          inventario: cloneInventory(state.inventario),
+        };
+    if (state._inventoryStorageVersion < INVENTORY_STORAGE_VERSION) {
+      await fbCol('snapshots').doc(id).set(snapshot);
+    }
     state.snapshots = state.snapshots || [];
-    state.snapshots.unshift({id, ts, desc, fecha: new Date().toLocaleString('es-AR')});
+    state.snapshots.unshift(snapshot);
     if(state.snapshots.length > 15){
       const toDelete = state.snapshots.splice(15);
-      await Promise.all(toDelete.map(s =>
-        fbCol('snapshots').doc(s.id).delete().catch(()=>{})
-      ));
+      for (const oldSnapshot of toDelete) {
+        await deleteSnapshotDocument(oldSnapshot.id, isSandboxMode());
+      }
     }
   }catch(e){ console.error('Snapshot error:',e); }
+}
+
+async function deleteSnapshotDocument(id, sandboxMode = isSandboxMode()) {
+  const snapshotRef = fbCol('snapshots', sandboxMode).doc(id);
+  const articleDocs = await snapshotRef.collection('articulos').get();
+  for (let offset = 0; offset < articleDocs.size; offset += INVENTORY_WRITE_CHUNK_SIZE) {
+    const batch = fbDb.batch();
+    articleDocs.docs.slice(offset, offset + INVENTORY_WRITE_CHUNK_SIZE).forEach(doc => batch.delete(doc.ref));
+    await batch.commit();
+  }
+  await snapshotRef.delete();
 }
 
 async function createManualSnapshot(){
@@ -2218,12 +2983,29 @@ async function restoreSnapshot(id){
   const snap = state.snapshots.find(s=>s.id===id);
   if(!snap){ alert('No se encontró esa versión.'); return; }
   if(!confirm(`¿Restaurar la versión "${snap.desc}" del ${snap.fecha}?\nEl estado actual se perderá si no guardaste una versión antes.`)) return;
+  const inventarioAnterior = cloneInventory(state.inventario);
+  let restauracionIniciada = false;
   try{
     showSyncStatus('Restaurando…','loading');
     const doc = await fbCol('snapshots').doc(id).get();
     if(!doc.exists){ alert('No se pudo encontrar la versión en Firebase.'); return; }
     const inventarioActual = state.inventario;
-    const inventarioRestaurado = doc.data().inventario || {};
+    const snapshotData = doc.data();
+    let inventarioRestaurado = snapshotData.inventario || {};
+    if (snapshotData.storageVersion >= INVENTORY_STORAGE_VERSION) {
+      const articles = await fbCol('snapshots').doc(id).collection('articulos').get();
+      inventarioRestaurado = {};
+      articles.forEach(articleDoc => {
+        const item = articleDoc.data();
+        if (!item.codigo || articleDoc.id !== inventoryDocumentId(item.codigo) || inventarioRestaurado[item.codigo]) {
+          throw new Error(`Artículo inválido en la versión guardada: ${articleDoc.id}`);
+        }
+        inventarioRestaurado[item.codigo] = item;
+      });
+      if (snapshotData.itemCount !== Object.keys(inventarioRestaurado).length) {
+        throw new Error('La versión guardada está incompleta; no se restauró ningún dato.');
+      }
+    }
     Object.entries(inventarioRestaurado).forEach(([codigo, item]) => {
       if (item && !ARTICULO_ID_UUID_RE.test(item.articuloId || '') &&
           ARTICULO_ID_UUID_RE.test(inventarioActual[codigo]?.articuloId || '')) {
@@ -2231,13 +3013,23 @@ async function restoreSnapshot(id){
       }
     });
     state.inventario = inventarioRestaurado;
-    await save();
+    restauracionIniciada = true;
+    if (await save() === false) throw new Error('No se pudo guardar el inventario restaurado.');
     renderDashboard();
     renderBDTable();
     alert('Versión restaurada correctamente.');
   }catch(e){
+    let rollbackMessage = '';
+    if (restauracionIniciada) {
+      state.inventario = inventarioAnterior;
+      try {
+        if (await save() === false) throw new Error('La reversión automática no se pudo guardar.');
+      } catch(rollbackError) {
+        rollbackMessage = ` La reversión automática falló: ${rollbackError.message}`;
+      }
+    }
     showSyncStatus('Error al restaurar','error');
-    alert('Error al restaurar: '+e.message);
+    alert('Error al restaurar: '+e.message+rollbackMessage);
   }
 }
 
@@ -2479,7 +3271,7 @@ function renderCompraItemsTable() {
     </tr>`).join('');
 }
 
-function agregarNuevoArticuloCompra(e) {
+async function agregarNuevoArticuloCompra(e) {
   e && e.stopPropagation();
   const nombre = document.getElementById('compra-art-search').value.trim();
   const provNombre = document.getElementById('compra-proveedor').value.trim();
@@ -2537,7 +3329,16 @@ Ingresá el código para este artículo:`,
   document.getElementById('compra-art-cant').focus();
 
   // Persistir el artículo nuevo en Firebase de inmediato
-  save();
+  if (await save() === false) {
+    delete state.inventario[codFinal];
+    compraArtSeleccionado = null;
+    chip.style.display = 'none';
+    saveLocal();
+    renderBDTable();
+    renderDashboard();
+    alert(`No se pudo guardar el artículo "${nombre}". No se agregó a la compra.`);
+    return;
+  }
 
   alert(`Artículo "${nombre}" creado en la base de datos. Completá la cantidad y precio, y hacé clic en Agregar.`);
 }
@@ -2611,11 +3412,14 @@ async function confirmarCompra() {
   // ── 4. Persistir primero el inventario y luego la factura
   showSyncStatus('Guardando…', 'loading');
   try {
+    const baselineAntesDeGuardar = state._inventoryBaseline;
     const inventarioGuardado = await save();
     if (inventarioGuardado === false) {
-      state.inventario = snapshotInventario;
-      state.importLog = snapshotImportLog;
-      state.compras = snapshotCompras;
+      if (state._inventoryBaseline === baselineAntesDeGuardar) {
+        state.inventario = snapshotInventario;
+        state.importLog = snapshotImportLog;
+        state.compras = snapshotCompras;
+      }
       saveLocal();
       renderComprasHistorial();
       renderDashboard();
@@ -2713,6 +3517,8 @@ async function eliminarCompra(id) {
   if (!motivo.trim()) { alert('El motivo es obligatorio.'); return; }
 
   showSyncStatus('Eliminando y revirtiendo stock…', 'loading');
+  const inventarioAnterior = cloneInventory(state.inventario);
+  let inventarioModificado = false;
   try {
     const inventarioNuevo = JSON.parse(JSON.stringify(state.inventario));
     afectados.forEach(x => {
@@ -2728,27 +3534,10 @@ async function eliminarCompra(id) {
       motivoEliminacion: motivo.trim(),
     };
 
-    const nuevoUpdatedAt = new Date().toISOString();
-    await fbDb.runTransaction(async tx => {
-      const mainRef = fbCol('data').doc('main');
-      const compraRef = fbCol('compras').doc(id);
-      const [mainSnap, compraSnap] = await Promise.all([tx.get(mainRef), tx.get(compraRef)]);
-      if (!compraSnap.exists) throw new Error('La compra ya no existe.');
-      const remoto = mainSnap.exists ? mainSnap.data() : null;
-      if (state._mainVersion && remoto?.updatedAt && remoto.updatedAt !== state._mainVersion) {
-        const error = new Error('Otro usuario modificó el inventario mientras intentabas eliminar la compra.');
-        error.code = 'optimistic-lock-conflict';
-        throw error;
-      }
-      tx.set(mainRef, {
-        inventario: inventarioNuevo,
-        importLog: state.importLog,
-        updatedAt: nuevoUpdatedAt,
-      });
-      tx.update(compraRef, eliminadoMeta);
-    });
-    state._mainVersion = nuevoUpdatedAt;
     state.inventario = inventarioNuevo;
+    inventarioModificado = true;
+    if (await save() === false) throw new Error('No se pudo guardar el inventario.');
+    await fbCol('compras').doc(id).update(eliminadoMeta);
 
     // En memoria: sacar de la lista activa (igual que antes, pero el dato
     // sigue existiendo en Firestore para auditoría/restauración)
@@ -2772,6 +3561,18 @@ async function eliminarCompra(id) {
       : `Compra eliminada (soft delete). Stock revertido en ${afectados.length} artículo(s).`;
     alert(msg);
   } catch(e) {
+    if (inventarioModificado) {
+      state.inventario = inventarioAnterior;
+      try {
+        if (await save() === false) throw new Error('La reversión del inventario no se pudo guardar.');
+      } catch(rollbackError) {
+        console.error('[eliminarCompra] Falló la reversión del inventario:', rollbackError);
+        e.message += ` La reversión automática también falló: ${rollbackError.message}`;
+      }
+    } else {
+      state.inventario = inventarioAnterior;
+    }
+    saveLocal();
     showSyncStatus('Error al eliminar', 'error');
     console.error('eliminarCompra:', e);
     alert('Error al eliminar la compra: ' + e.message);
@@ -2981,12 +3782,21 @@ async function confirmarAjuste() {
   } catch(e) {
     state.inventario = snapshotInventario;
     state.ajustes = snapshotAjustes;
-    try { await save(); } catch(saveError) {}
+    let rollbackMessage = '';
+    try {
+      if (await save() === false) throw new Error('No se pudo persistir la reversión.');
+    } catch(saveError) {
+      rollbackMessage = ` La reversión automática falló: ${saveError.message}`;
+      console.error('[confirmarAjuste] Falló la reversión:', saveError);
+    }
     saveLocal();
     renderAjustesHistorial();
     renderDashboard();
     showSyncStatus('⚠ Error Firebase', 'error');
     console.error('confirmarAjuste:', e);
+    cancelarAjuste();
+    alert(`El ajuste no se guardó en Firestore: ${e.message}.${rollbackMessage}`);
+    return;
   }
 
   cancelarAjuste();
@@ -3094,6 +3904,10 @@ async function resetCompleto() {
     // Borrar documentos de cada colección
     for (const col of colecciones) {
       const docs = await fbCol(col).get();
+      if (col === 'snapshots') {
+        for (const doc of docs.docs) await deleteSnapshotDocument(doc.id);
+        continue;
+      }
       if (!docs.empty) {
         // Borrar en batches de 450
         const ids = docs.docs.map(d => d.id);
@@ -3107,17 +3921,11 @@ async function resetCompleto() {
       }
     }
 
-    // Resetear data/main a estado vacío
-    await fbCol('data').doc('main').set({
-      inventario: {},
-      importLog: [],
-      updatedAt: new Date().toISOString()
-    });
-
     // ── Limpiar estado local ──────────────────────────────────────────────
     state.inventario  = {};
-    state.ventas      = [];
     state.importLog   = [];
+    if (await save() === false) throw new Error('No se pudo vaciar el inventario.');
+    state.ventas      = [];
     state.snapshots   = [];
     state.compras     = [];
     state.ajustes     = [];
@@ -3143,7 +3951,7 @@ async function resetCompleto() {
     cerrarHistorialMueble();
     renderMuebles();
 
-    alert('✓ Reset completado.\n\nTodos los datos fueron eliminados. La aplicación está lista para empezar de cero.');
+    alert('✓ Reset completado.\n\nEl inventario quedó vacío; sus documentos se conservaron como soft delete. La aplicación está lista para empezar de cero.');
   } catch(e) {
     showSyncStatus('Error durante el reset', 'error');
     console.error('resetCompleto:', e);
@@ -3971,14 +4779,10 @@ async function cambiarCodigoArticulo(codActual) {
 
   showSyncStatus('Actualizando código…', 'loading');
 
-  // ── PASO 1: Preparar todos los cambios SIN mutar memoria todavía ──────────
-  // (la mutación de state.inventario solo ocurre después de confirmar éxito
-  //  en Firestore — evita dejar memoria y BD desincronizadas si algo falla)
+  // ── PASO 1: Preparar las referencias históricas ───────────────────────────
   try {
     // Recolectar todas las operaciones de escritura necesarias
     const ops = []; // [{ ref, data, isUpdate }]
-
-    ops.push({ ref: fbCol('data').doc('main'), isSet: true, isMain: true });
 
     const ventasDocs = await fbCol('ventas').get();
     ventasDocs.forEach(d => {
@@ -4018,7 +4822,18 @@ async function cambiarCodigoArticulo(codActual) {
       }
     });
 
-    // ── PASO 2: Ejecutar en chunks de ≤450 ops (límite Firestore: 500) ──────
+    // ── PASO 2: Guardar el artículo y luego sus referencias ──────────────────
+    const updatedItem = { ...item, codigo: cod };
+    state.inventario[cod] = updatedItem;
+    delete state.inventario[codActual];
+    if (await save() === false) {
+      state.inventario[codActual] = item;
+      delete state.inventario[cod];
+      await save();
+      throw new Error('No se pudo guardar el nuevo código del artículo.');
+    }
+
+    // Ejecutar referencias en chunks de ≤450 ops (límite Firestore: 500)
     // Si alguno de los chunks falla, los anteriores YA se confirmaron
     // (no es 100% atómico entre chunks — ver nota de riesgos residuales),
     // pero cada chunk individual SÍ es atómico (todo o nada).
@@ -4026,28 +4841,12 @@ async function cambiarCodigoArticulo(codActual) {
     for (let i = 0; i < ops.length; i += CHUNK) {
       const batch = fbDb.batch();
       ops.slice(i, i + CHUNK).forEach(op => {
-        if (op.isMain) {
-          // El doc principal se arma con el inventario YA actualizado
-          const inventarioActualizado = { ...state.inventario };
-          const itemActualizado = { ...inventarioActualizado[codActual], codigo: cod };
-          delete inventarioActualizado[codActual];
-          inventarioActualizado[cod] = itemActualizado;
-          batch.set(op.ref, {
-            inventario: inventarioActualizado, importLog: state.importLog,
-            updatedAt: new Date().toISOString()
-          });
-        } else {
-          batch.update(op.ref, op.data);
-        }
+        batch.update(op.ref, op.data);
       });
       await batch.commit();
     }
 
-    // ── PASO 3: Solo AHORA mutar memoria — Firestore ya confirmó todo ───────
-    const updatedItem = { ...item, codigo: cod };
-    state.inventario[cod] = updatedItem;
-    delete state.inventario[codActual];
-
+    // ── PASO 3: Actualizar referencias locales ──────────────────────────────
     [state.ventas, state.ventasAll].forEach(arr => {
       arr.forEach(v => { if (v.codigo === codActual) { v.codigo = cod; v.nombre = item.nombre; } });
     });
@@ -4077,20 +4876,13 @@ async function cambiarCodigoArticulo(codActual) {
 
     showSyncStatus('Código actualizado ✓', 'ok');
     renderBDTable();
-    alert(`Código cambiado exitosamente.\n${codActual} → ${cod}\n\n${ops.length} documento(s) actualizados en Firestore.`);
+    alert(`Código cambiado exitosamente.\n${codActual} → ${cod}\n\nSe actualizó el artículo y ${ops.length} documento(s) de referencias en Firestore.`);
   } catch(e) {
-    // Si falla ANTES de completar todos los chunks: algunos docs pueden
-    // haber quedado con el código nuevo y otros con el viejo (riesgo residual,
-    // ver informe). La memoria NO se mutó, así que recargar la página
-    // siempre refleja el estado real de Firestore — no hay corrupción
-    // de la UI, solo trabajo manual pendiente de terminar la migración.
     showSyncStatus('⚠ Error al cambiar código — revisar consola', 'error');
     console.error('[cambiarCodigo]', e);
     alert(
       'Error durante el cambio de código: ' + e.message +
-      '\n\nLa memoria local NO fue modificada. Recargá la página para ver el estado real ' +
-      'de la base de datos. Es posible que algunos documentos ya se hayan actualizado ' +
-      'y otros no — revisá el Kardex y volvé a intentar el cambio de código si es necesario.'
+      '\n\nEl artículo puede haberse guardado mientras algunas referencias históricas todavía usan el código anterior. Recargá la página y verificá las referencias antes de volver a intentarlo.'
     );
   }
 }
@@ -4265,24 +5057,33 @@ async function ejecutarDiagnostico() {
     const productionRef = fbCol('data', false);
     const sandboxRef = fbCol('data', true);
     const activePath = fbCol('data').path;
-    const [productionSnap, sandboxSnap] = await Promise.all([
+    const [productionMetaSnap, sandboxMetaSnap, productionSnap, sandboxSnap] = await Promise.all([
+      productionRef.doc('meta').get(),
+      sandboxRef.doc('meta').get(),
       productionRef.doc('main').get(),
       sandboxRef.doc('main').get(),
     ]);
+    const productionMigrated = productionMetaSnap.exists &&
+      Number(productionMetaSnap.data().inventoryStorageVersion) >= INVENTORY_STORAGE_VERSION;
+    const sandboxMigrated = sandboxMetaSnap.exists &&
+      Number(sandboxMetaSnap.data().inventoryStorageVersion) >= INVENTORY_STORAGE_VERSION;
+    const sandboxInventorySnap = sandboxMigrated ? await fbCol('inventario', true).get() : null;
     const rutaCorrecta = productionRef.path === 'data' &&
       sandboxRef.path === 'sandbox_data' &&
       activePath === expectedPath &&
       productionRef.path !== sandboxRef.path;
-    const cantidadSandbox = sandboxSnap.exists
-      ? Object.keys(sandboxSnap.data().inventario || {}).length
-      : 0;
+    const cantidadSandbox = sandboxMigrated
+      ? sandboxInventorySnap.size
+      : sandboxSnap.exists ? Object.keys(sandboxSnap.data().inventario || {}).length : 0;
     const docsDesdeCache = (productionSnap.metadata && productionSnap.metadata.fromCache) ||
-      (sandboxSnap.metadata && sandboxSnap.metadata.fromCache);
+      (sandboxSnap.metadata && sandboxSnap.metadata.fromCache) ||
+      (sandboxInventorySnap && sandboxInventorySnap.metadata.fromCache);
     const detalleSandbox = `fbCol("data", false) → ${productionRef.path}; ` +
       `fbCol("data", true) → ${sandboxRef.path}; ` +
       `modo actual (${sandboxMode ? 'Sandbox' : 'Producción'}) → ${activePath}. ` +
       `data/main: ${productionSnap.exists ? 'existe' : 'no existe'}; ` +
-      `sandbox_data/main: ${sandboxSnap.exists ? `existe (${cantidadSandbox} artículos)` : 'no existe'}. ` +
+      `sandbox_data/main: ${sandboxSnap.exists ? 'existe' : 'no existe'}; ` +
+      `sandbox_inventario: ${cantidadSandbox} artículos${sandboxMigrated ? ' (documentos separados)' : ' (esquema anterior)'}. ` +
       `${docsDesdeCache ? 'Lecturas desde caché local.' : 'Lecturas confirmadas con Firestore.'} ` +
       'Prueba de solo lectura: valida el ruteo, no ejecuta escrituras de prueba.';
     const estadoSandbox = !rutaCorrecta
